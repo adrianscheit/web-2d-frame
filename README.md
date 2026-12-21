@@ -60,4 +60,4 @@ See [`AGENTIC.md`](./AGENTIC.md) for architecture rules, SI unit conventions, ri
 
 ## License
 
-[license.md](./license.md)
+[LICENSE](./LICENSE)
