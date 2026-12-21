@@ -1,0 +1,96 @@
+# AGENTIC.md — AI Guidelines and Project Architecture
+
+This file defines working rules for AI agents (and human contributors) developing **Frame2D** — a browser-based 2D frame editor and static structural simulator written in TypeScript.
+
+## 1. Project Goals and Philosophy
+
+* **Keep it simple (no overengineering):** This is already an ambitious engineering project. Prefer straightforward, readable code and minimal dependencies over clever abstractions.
+* **100% client-side:** All structural calculations run in the browser (no backend). Deploys cleanly as static files to **GitHub Pages**.
+* **Education and UX over heavy FEM:** Prioritize responsiveness (WebGL2), a clean CAD editor with an adaptive grid, live dimensioning, and readable internal force diagrams ($N, T, M$, deflections).
+* **Data ownership:** Projects are saved and loaded as explicitly versioned **JSON** files.
+
+## 2. Units Rule (Strict SI Under the Hood)
+
+* **JSON, domain model, and solver are strictly SI:** lengths in `m`, forces in `N`, moments in `N·m`, stresses/moduli in `Pa`, areas in `m²`, moments of inertia in `m⁴`, gravity $g$ in `m/s²`.
+* **Presentation-only conversion:** The project JSON stores user display preferences (e.g., `m`, `mm`, `in`, `kN`, `MPa`), and conversion happens **only** in the UI presentation layer. This minimizes unit-conversion bugs inside the solver.
+
+## 3. Architecture and Separation of Concerns
+
+```text
+src/
+├── core/          # Pure TypeScript (zero UI or WebGL dependencies)
+│   ├── model/     # Domain types: Node, Member, Support, Load, Family, Material, RigidGroup
+│   ├── schema/    # JSON validation and migration (schemaVersion)
+│   ├── families/  # "families" style library and section types
+│   ├── materials/ # Basic materials (e.g., S235, S355, C25/30)
+│   └── validator/ # Live model validator (dangling members, unsupported islands, etc.)
+├── solver/        # Direct Stiffness Method for 2D frames (clean, unit-tested classes)
+│   ├── worker.ts  # WebWorker entry point with progress reporting
+│   └── tests/     # Thorough unit tests against analytical formulas
+├── renderer/      # Raw WebGL2 layer (adaptive grid, members, supports, rigid arcs, diagrams)
+└── ui/            # Simplified Ribbon UI, modal dialogs, JSON import/export
+```
+
+### Hard Rules
+
+1. **`src/core` and `src/solver` must not import UI or WebGL.**
+2. **Calculations belong in a WebWorker.** While the solver runs, the editor pauses behind a progress modal dialog.
+3. **Nodal supports only in MVP.** Do not implement linear/Winkler supports along members.
+
+## 4. Domain Rules (Nodes, Splitting, and Rigid Connection Groups)
+
+* **Splitting members:** Connecting a member or support to the middle of an existing member splits it into two segments connected by a node. Moving that node keeps both attached segments updated.
+* **No orphan nodes:** Nodes disappear automatically when their attached members are removed (unless explicitly needed while drawing).
+* **Rigid connection groups (beyond simple pin/fixed):**
+  * Instead of a single boolean per node, a node stores **rigid connection groups** — subsets of incident member ends that share the same rotational degree of freedom (e.g., `{A, B}` fixed together while `{C}` rotates freely, or `{A, B, C}` and `{D, E}` as two independent rigid groups).
+  * **Direct canvas GUI (do not expose technical member IDs in dialogs):**
+    * Rigidly connected members at a node are visually linked by an **arc** around the node.
+    * **Hovering** an arc highlights all members in that rigid group.
+    * **Dragging** a member onto another member at the same node creates a new rigid group.
+    * **Dragging** a member onto an existing arc adds that member to that rigid group.
+
+## 5. Data Model (Families)
+
+* **Material** (`id`, `name`, `standard`, `E`, `fy` or `fck`, `density`)
+* **SectionFamily** (`id`, `name`, `shape`: `'I' | 'RHS' | 'RECT' | ...`)
+* **SectionType** (`id`, `familyId`, `name`, `A`, `Iz`, `Wz`, `dimensions`)
+* Built-in library is included, **and** every used or user-defined material/family is embedded in the project JSON so libraries can be imported from other project files.
+
+## 6. UI / UX Guidelines
+
+* **Simplified Ribbon menu** (MS Word/Outlook style):
+  * **File:** New, Load, Save, **Project Options** (modal dialog for user-facing settings such as display units: `m`, `mm`, `in`, etc.).
+  * **Draw / Structure:** Supports (nodal only), Members (family selector), Family configuration dialog, Nodes/hinges/rigid groups, Material & Family Library dialog, Loads (including self-weight).
+  * **Solver:** Run solver, **Solver Settings** (modal dialog for simulation parameters such as gravity constant $g$ for self-weight), and progress modal.
+  * **Results:** Deformed shape, reactions, $N/T/M$ diagrams, indicative checks.
+* **Mode separation:** When viewing **Results** (under the Solver/Results tab), members, nodes, and loads **cannot** be edited.
+* **Standard modal dialogs:** Dimmed backdrop; closed via `X` button or clicking the backdrop. Used for Family Editor, Material Library, Project Options, Solver Settings, and Solver Progress.
+* **Adaptive grid & live dimensions:** Grid spacing scales with zoom (`0.1 m → 0.5 m → 1 m → 5 m`) with a separate `Snap` toggle. Show live length $L$, angle, and distance to the nearest node/support while drawing.
+* **Live validator:** Surface errors directly in the editor (e.g., dangling member ends, missing supports, mechanisms).
+* **Results lifecycle:**
+  * After solving, prompt the user to save a copy with a default suffix like `*_solved_<timestamp>.json` containing both input and results.
+  * Opening a JSON file that already contains results opens directly in **Results** view.
+  * If the user modifies the model **or solver settings that affect results (e.g., gravity constant $g$)**, **ask for confirmation** before clearing the results and returning to editable mode.
+
+## 7. FEM Solver Guidelines
+
+* Organize the solver into clean, focused, well-unit-tested classes (e.g., element stiffness, transformation, assembly, boundary conditions, rigid-group DOF mapping, post-processing).
+* Support member end releases/hinges via node rigid-group mapping and self-weight using configurable $g$.
+* Detect mechanisms / singular stiffness matrices and return structured errors instead of `NaN` or `Infinity`.
+
+## 8. Tooling & Testing
+
+* **Bun-first, single builder:** Prefer **Bun** for package management, scripts, local dev server, and unit tests (`bun test`). If `bun build` hits limitations for static bundling (e.g., WebWorker assets), switch **entirely** to a single alternative builder — do not maintain two builders.
+* **E2E tests:** Simple **Playwright** E2E tests running directly against `bun run dev` / `serve` / `start`.
+* **Language:** English is the only UI language in MVP.
+
+## 9. Eurocode Scope & Disclaimer
+
+* Include only simple indicative checks (e.g., basic elastic stress/utilization and simple deflection check like $L/250$).
+* Always clearly state in UI and docs that this is an educational tool and **not** a full Eurocode design check.
+
+## 10. Out of Scope for MVP
+
+* Cloud sync (Google Drive / OneDrive / Dropbox) and Cloudflare backend integration.
+* Linear/continuous supports along members.
+* Non-uniform/trapezoidal distributed loads beyond MVP scope.

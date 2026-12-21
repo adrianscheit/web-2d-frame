@@ -22,7 +22,7 @@ A free, educational web application (TypeScript + WebGL2 + WebWorker) for design
   * Define independent **rigid connection groups** per node right on the canvas:
     * Rigidly connected members are visually joined by an **arc** around the node.
     * Hover an arc to highlight its group; drag a member to another member to create a group; drag a member onto an arc to join that group.
-* **Revit-Style "Families" Library**
+* **"Families" Library**
   * Clear separation between **Material** (`S235`, `S355`, `C25/30`, etc.) and **Family → Section Type** (`HEA`, `RHS`, concrete rectangle).
   * Used and custom materials/families are embedded inside the project JSON so they can be reused or imported across projects.
 * **Strict SI Under the Hood**
