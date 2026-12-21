@@ -111,3 +111,9 @@ dist
 
 # TernJS port file
 .tern-port
+
+# Playwright
+playwright-report/
+blob-report/
+test-results/
+playwright/.cache/

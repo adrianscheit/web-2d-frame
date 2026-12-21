@@ -1,0 +1,23 @@
+{
+  "name": "frame2d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Frame2D — browser-based 2D frame editor and static structural simulator (TypeScript + WebGL2 + WebWorker)",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "bun --hot scripts/dev.ts",
+    "build": "bun run scripts/build.ts",
+    "serve": "bun run scripts/serve.ts",
+    "start": "bun run serve",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "test:e2e": "playwright test",
+    "test:all": "bun run typecheck && bun test && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

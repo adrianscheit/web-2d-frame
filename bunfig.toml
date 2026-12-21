@@ -1,0 +1,4 @@
+[test]
+# Unit tests live next to the code in `src/**/tests/*.test.ts`.
+# Playwright specs use the `*.e2e.ts` suffix so `bun test` never picks them up.
+root = "./src"

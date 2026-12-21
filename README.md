@@ -56,6 +56,53 @@ A free, educational web application (TypeScript + WebGL2 + WebWorker) for design
 
 ## Working with This Repository
 
+### Prerequisites
+
+* [Bun](https://bun.sh/) (used for packages, scripts, dev server, build, and unit tests)
+
+### Quick Start
+
+```bash
+bun install                    # install dependencies
+bunx playwright install chromium  # one-time browser download for E2E tests
+
+bun run dev                    # dev server with HMR at http://localhost:3000
+bun run build                  # static production build into dist/
+bun run serve                  # serve dist/ at http://localhost:4173
+
+bun run typecheck              # tsc --noEmit
+bun run test                   # unit tests (bun test)
+bun run test:e2e               # Playwright E2E tests against the dev server
+bun run test:all               # typecheck + unit + E2E
+```
+
+### Project Layout
+
+```text
+index.html             # app shell (ribbon + WebGL2 canvas)
+src/core/model/        # SI domain types (Node, Member, Support, Load, Family, ...)
+src/solver/            # direct stiffness solver classes, worker entry, unit tests
+src/ui/                # ribbon UI, modals, import/export (presentation layer)
+scripts/dev.ts         # Bun dev server (bundles app + solver worker)
+scripts/build.ts       # single-builder static output for GitHub Pages
+scripts/serve.ts       # serves dist/
+e2e/                   # Playwright E2E specs (`*.e2e.ts`)
+```
+
+### Continuous Integration & Deployment
+
+GitHub Actions (`.github/workflows/ci-cd.yml`) runs on every push/PR to `main`:
+
+1. **Test** — `bun run typecheck`, `bun test`, and Playwright E2E tests (Chromium).
+2. **Build** — `bun run build` with Bun, uploading `dist/` as the Pages artifact.
+3. **Deploy** — on pushes to `main` only, deploys the artifact to **GitHub Pages** via `actions/deploy-pages`.
+
+One-time setup: in the repository settings, open **Settings → Pages** and set **Source** to **GitHub Actions**.
+
+**Dependabot** (`.github/dependabot.yml`) checks weekly for updates to Bun packages (`package.json` / `bun.lock`) and GitHub Actions workflow versions, opening grouped PRs. Those PRs trigger the `pull_request` event, so typecheck, unit tests, E2E, and build run automatically on every Dependabot PR (deploy only happens on `main` pushes).
+
+All jobs run on the low-energy **`ubuntu-slim`** runner (1 vCPU, for public repositories), with a 15-minute job limit per job.
+
 See [`AGENTIC.md`](./AGENTIC.md) for architecture rules, SI unit conventions, rigid-group canvas UX, Ribbon structure, and testing guidelines.
 
 ## License

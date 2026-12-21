@@ -1,0 +1,142 @@
+/**
+ * Frame2D domain model.
+ *
+ * STRICT SI RULE (see AGENTIC.md §2): the domain model, project JSON and solver
+ * always use SI base units:
+ *   length m, force N, moment N·m, stress/modulus Pa, area m²,
+ *   second moment of area m⁴, gravity g in m/s², density kg/m³.
+ * Display-unit conversion happens ONLY in the UI presentation layer.
+ */
+
+export type NodeId = string;
+export type MemberId = string;
+export type MaterialId = string;
+export type FamilyId = string;
+export type SectionTypeId = string;
+
+export interface Node {
+  id: NodeId;
+  /** SI: metres */
+  x: number;
+  y: number;
+}
+
+export type SupportKind = "pin" | "roller" | "fixed";
+
+export interface Support {
+  nodeId: NodeId;
+  kind: SupportKind;
+}
+
+/**
+ * Rigid connection groups per node.
+ *
+ * Each inner array groups incident member ends that share the same rotational
+ * degree of freedom. Groups are independent of each other.
+ */
+export interface RigidGroup {
+  nodeId: NodeId;
+  /** E.g. `[[memberA, memberB], [memberC]]` */
+  groups: MemberId[][];
+}
+
+export type LoadKind = "nodal" | "member-udl" | "self-weight";
+
+export interface NodalLoad {
+  kind: "nodal";
+  nodeId: NodeId;
+  /** SI: N (global X) */
+  fx: number;
+  /** SI: N (global Y) */
+  fy: number;
+  /** SI: N·m */
+  mz: number;
+}
+
+export interface MemberUdl {
+  kind: "member-udl";
+  memberId: MemberId;
+  /** SI: N/m in global Y (MVP: uniform, vertical only) */
+  qy: number;
+}
+
+export type Load = NodalLoad | MemberUdl;
+
+export interface Material {
+  id: MaterialId;
+  name: string;
+  standard?: string;
+  /** Young's modulus, SI: Pa */
+  E: number;
+  /** Yield strength or characteristic strength, SI: Pa */
+  fy?: number;
+  /** Characteristic compressive strength (concrete), SI: Pa */
+  fck?: number;
+  /** Density, SI: kg/m³ */
+  density: number;
+}
+
+export type SectionShape = "I" | "RHS" | "RECT";
+
+export interface SectionFamily {
+  id: FamilyId;
+  name: string;
+  shape: SectionShape;
+}
+
+export interface SectionType {
+  id: SectionTypeId;
+  familyId: FamilyId;
+  name: string;
+  /** Cross-sectional area, SI: m² */
+  A: number;
+  /** Second moment of area about z, SI: m⁴ */
+  Iz: number;
+  /** Elastic section modulus about z, SI: m³ */
+  Wz: number;
+  /** Section dimensions, SI: m */
+  dimensions: Record<string, number>;
+}
+
+export interface Member {
+  id: MemberId;
+  nodeI: NodeId;
+  nodeJ: NodeId;
+  materialId: MaterialId;
+  sectionTypeId: SectionTypeId;
+}
+
+export interface ProjectOptions {
+  /** Display units for UI presentation only. */
+  lengthUnit: "m" | "mm" | "in";
+  forceUnit: "N" | "kN";
+  stressUnit: "Pa" | "MPa";
+}
+
+export interface SolverSettings {
+  /** Gravity constant for self-weight, SI: m/s² */
+  g: number;
+}
+
+export interface Project {
+  schemaVersion: number;
+  name: string;
+  options: ProjectOptions;
+  solver: SolverSettings;
+  nodes: Node[];
+  members: Member[];
+  supports: Support[];
+  rigidGroups: RigidGroup[];
+  loads: Load[];
+  materials: Material[];
+  families: SectionFamily[];
+  sectionTypes: SectionType[];
+}
+
+export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81 };
+
+export const DEFAULT_PROJECT_OPTIONS: ProjectOptions = {
+  lengthUnit: "m",
+  forceUnit: "kN",
+  stressUnit: "MPa",
+};
