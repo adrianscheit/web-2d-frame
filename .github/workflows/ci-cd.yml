@@ -17,13 +17,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Tests and build share one job/runner: one checkout, one install, and no
+  # second runner spin-up, which keeps CI minutes (and energy) low.
   test:
-    name: Typecheck, unit & E2E tests
+    name: Typecheck, tests & build
     # ubuntu-slim: lower-energy 1-vCPU runner for public repositories.
     runs-on: ubuntu-slim
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        # v7+ is required: this repository uses Git's SHA-256 object format,
+        # which actions/checkout only supports since v6.0.3.
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -59,22 +63,6 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  build:
-    name: Build static site
-    needs: test
-    runs-on: ubuntu-slim
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
@@ -88,7 +76,7 @@ jobs:
 
   deploy:
     name: Deploy to GitHub Pages
-    needs: build
+    needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-slim
     permissions:
