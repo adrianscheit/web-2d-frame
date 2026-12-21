@@ -1,0 +1,250 @@
+import { describe, expect, test } from "bun:test";
+import { analyzeProject } from "../analyze.ts";
+import { SolverError } from "../errors.ts";
+import {
+  addMember,
+  addNodalLoad,
+  addNode,
+  addSupport,
+  addUdl,
+  cantilever,
+  makeProject,
+  simplySupportedBeam,
+} from "../../test/fixtures.ts";
+
+const E = 210e9;
+const A = 5.38e-3;
+const Iz = 3.692e-5;
+const EI = E * Iz;
+const EA = E * A;
+
+describe("analyzeProject — simply supported beam", () => {
+  test("UDL: reactions, midspan moment and end rotation match analytical values", () => {
+    const L = 4;
+    const w = 10000; // N/m downward
+    const p = simplySupportedBeam(L);
+    addUdl(p, "m1", -w);
+
+    const result = analyzeProject(p);
+    const reactionByNode = new Map(result.reactions.map((r) => [r.nodeId, r]));
+
+    expect(reactionByNode.get("n1")!.fy).toBeCloseTo((w * L) / 2, 3);
+    expect(reactionByNode.get("n2")!.fy).toBeCloseTo((w * L) / 2, 3);
+    expect(reactionByNode.get("n1")!.fx).toBeCloseTo(0, 6);
+
+    const member = result.members[0]!;
+    expect(member.maxAbsMoment).toBeCloseTo((w * L * L) / 8, 2);
+    // End rotation θ = wL³ / (24 EI), clockwise at the left support.
+    const expectedTheta = (w * L ** 3) / (24 * EI);
+    const d1 = result.displacements.find((d) => d.nodeId === "n1")!;
+    const d2 = result.displacements.find((d) => d.nodeId === "n2")!;
+    expect(Math.abs(d1.rz)).toBeCloseTo(expectedTheta, 6);
+    expect(Math.abs(d2.rz)).toBeCloseTo(expectedTheta, 6);
+    expect(Math.sign(d1.rz)).toBe(-Math.sign(d2.rz));
+  });
+
+  test("point load at midspan: reactions and moment match P·L/4", () => {
+    const L = 4;
+    const P = 1000;
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", L / 2, 0);
+    addNode(p, "n3", L, 0);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addSupport(p, "n1", "pin");
+    addSupport(p, "n3", "roller");
+    addNodalLoad(p, "n2", 0, -P);
+
+    const result = analyzeProject(p);
+    const reactionByNode = new Map(result.reactions.map((r) => [r.nodeId, r]));
+    expect(reactionByNode.get("n1")!.fy).toBeCloseTo(P / 2, 6);
+    expect(reactionByNode.get("n3")!.fy).toBeCloseTo(P / 2, 6);
+
+    const maxMoment = Math.max(...result.members.map((m) => m.maxAbsMoment));
+    expect(maxMoment).toBeCloseTo((P * L) / 4, 4);
+    // Midspan deflection PL³/(48EI)
+    const mid = result.displacements.find((d) => d.nodeId === "n2")!;
+    expect(mid.uy).toBeCloseTo(-(P * L ** 3) / (48 * EI), 6);
+  });
+});
+
+describe("analyzeProject — cantilever", () => {
+  test("tip point load: deflection, rotation, reactions and moment", () => {
+    const L = 3;
+    const P = 1000;
+    const p = cantilever(L);
+    addNodalLoad(p, "n2", 0, -P);
+
+    const result = analyzeProject(p);
+    const tip = result.displacements.find((d) => d.nodeId === "n2")!;
+    expect(tip.uy).toBeCloseTo(-(P * L ** 3) / (3 * EI), 6);
+    expect(tip.rz).toBeCloseTo(-(P * L ** 2) / (2 * EI), 6);
+
+    const reaction = result.reactions.find((r) => r.nodeId === "n1")!;
+    expect(reaction.fy).toBeCloseTo(P, 6);
+    expect(reaction.mz).toBeCloseTo(P * L, 4);
+
+    const member = result.members[0]!;
+    expect(member.maxAbsMoment).toBeCloseTo(P * L, 4);
+    expect(member.maxAbsShear).toBeCloseTo(P, 6);
+  });
+
+  test("UDL: tip deflection and fixed-end moment", () => {
+    const L = 2;
+    const w = 5000;
+    const p = cantilever(L);
+    addUdl(p, "m1", -w);
+
+    const result = analyzeProject(p);
+    const tip = result.displacements.find((d) => d.nodeId === "n2")!;
+    expect(tip.uy).toBeCloseTo(-(w * L ** 4) / (8 * EI), 6);
+
+    const reaction = result.reactions.find((r) => r.nodeId === "n1")!;
+    expect(reaction.fy).toBeCloseTo(w * L, 4);
+    expect(reaction.mz).toBeCloseTo((w * L ** 2) / 2, 3);
+    expect(result.members[0]!.maxAbsMoment).toBeCloseTo((w * L ** 2) / 2, 3);
+  });
+});
+
+describe("analyzeProject — axial behaviour", () => {
+  test("axial bar elongates PL/(EA) and carries axial force P", () => {
+    const L = 2;
+    const P = 100000;
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", L, 0);
+    addMember(p, "m1", "n1", "n2");
+    addSupport(p, "n1", "fixed");
+    addNodalLoad(p, "n2", P, 0);
+
+    const result = analyzeProject(p);
+    const tip = result.displacements.find((d) => d.nodeId === "n2")!;
+    expect(tip.ux).toBeCloseTo((P * L) / EA, 9);
+
+    const reaction = result.reactions.find((r) => r.nodeId === "n1")!;
+    expect(reaction.fx).toBeCloseTo(-P, 4);
+
+    const member = result.members[0]!;
+    expect(member.maxAbsAxial).toBeCloseTo(P, 3);
+    expect(member.axial[0]!.value).toBeCloseTo(P, 3);
+  });
+});
+
+describe("analyzeProject — rigid connection groups", () => {
+  function twoSpanBeam(withHinge: boolean) {
+    const L = 4;
+    const w = 10000;
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", L, 0);
+    addNode(p, "n3", 2 * L, 0);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addSupport(p, "n1", "pin");
+    addSupport(p, "n2", "pin");
+    addSupport(p, "n3", "roller");
+    addUdl(p, "m1", -w);
+    addUdl(p, "m2", -w);
+    if (withHinge) {
+      p.rigidGroups.push({ nodeId: "n2", groups: [["m1"], ["m2"]] });
+    }
+    return { p, L, w };
+  }
+
+  test("continuous beam (default rigid group) has hogging moment at middle support", () => {
+    const { p, L, w } = twoSpanBeam(false);
+    const result = analyzeProject(p);
+    const reactionByNode = new Map(result.reactions.map((r) => [r.nodeId, r]));
+    expect(reactionByNode.get("n1")!.fy).toBeCloseTo((3 / 8) * w * L, 2);
+    expect(reactionByNode.get("n2")!.fy).toBeCloseTo((10 / 8) * w * L, 2);
+    expect(reactionByNode.get("n3")!.fy).toBeCloseTo((3 / 8) * w * L, 2);
+
+    const m1 = result.members.find((m) => m.memberId === "m1")!;
+    expect(m1.moment[m1.moment.length - 1]!.value).toBeCloseTo(-(w * L * L) / 8, 1);
+  });
+
+  test("hinge at middle support splits rotation into independent groups", () => {
+    const { p, L, w } = twoSpanBeam(true);
+    const result = analyzeProject(p);
+    const reactionByNode = new Map(result.reactions.map((r) => [r.nodeId, r]));
+    expect(reactionByNode.get("n1")!.fy).toBeCloseTo((w * L) / 2, 2);
+    expect(reactionByNode.get("n2")!.fy).toBeCloseTo(w * L, 2);
+    expect(reactionByNode.get("n3")!.fy).toBeCloseTo((w * L) / 2, 2);
+
+    const m1 = result.members.find((m) => m.memberId === "m1")!;
+    // Hinge: zero moment at the middle support.
+    expect(m1.moment[m1.moment.length - 1]!.value).toBeCloseTo(0, 3);
+    expect(m1.maxAbsMoment).toBeCloseTo((w * L * L) / 8, 2);
+  });
+});
+
+describe("analyzeProject — self-weight", () => {
+  test("self-weight adds density·A·g and is split equally by symmetric supports", () => {
+    const L = 4;
+    const p = simplySupportedBeam(L);
+    p.solver.includeSelfWeight = true;
+    p.solver.g = 9.81;
+
+    const result = analyzeProject(p);
+    const density = 7850;
+    const totalWeight = density * A * 9.81 * L;
+    const reactionByNode = new Map(result.reactions.map((r) => [r.nodeId, r]));
+    expect(reactionByNode.get("n1")!.fy).toBeCloseTo(totalWeight / 2, 4);
+    expect(reactionByNode.get("n2")!.fy).toBeCloseTo(totalWeight / 2, 4);
+  });
+
+  test("self-weight is omitted when disabled", () => {
+    const p = simplySupportedBeam(4);
+    p.solver.includeSelfWeight = false;
+    const result = analyzeProject(p);
+    for (const r of result.reactions) expect(r.fy).toBeCloseTo(0, 9);
+  });
+});
+
+describe("analyzeProject — inclined member & equilibrium", () => {
+  test("fixed inclined member reactions balance the applied tip load", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 3, 4);
+    addMember(p, "m1", "n1", "n2");
+    addSupport(p, "n1", "fixed");
+    addNodalLoad(p, "n2", 3000, -4000);
+
+    const result = analyzeProject(p);
+    const reaction = result.reactions.find((r) => r.nodeId === "n1")!;
+    expect(reaction.fx).toBeCloseTo(-3000, 4);
+    expect(reaction.fy).toBeCloseTo(4000, 4);
+    // Moment about n1: -(r × F) = -(3·(-4000) - 4·3000) = 24000
+    expect(reaction.mz).toBeCloseTo(24000, 2);
+    expect(result.members[0]!.length).toBeCloseTo(5, 9);
+  });
+});
+
+describe("analyzeProject — errors", () => {
+  test("detects a mechanism (single pin support)", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addMember(p, "m1", "n1", "n2");
+    addSupport(p, "n1", "pin");
+
+    expect(() => analyzeProject(p)).toThrow(SolverError);
+    try {
+      analyzeProject(p);
+    } catch (error) {
+      expect((error as SolverError).code).toBe("MECHANISM");
+    }
+  });
+
+  test("rejects a model with no members", () => {
+    const p = makeProject();
+    expect(() => analyzeProject(p)).toThrow(SolverError);
+  });
+
+  test("rejects unknown material references", () => {
+    const p = simplySupportedBeam(4);
+    p.members[0]!.materialId = "does-not-exist";
+    expect(() => analyzeProject(p)).toThrow(SolverError);
+  });
+});

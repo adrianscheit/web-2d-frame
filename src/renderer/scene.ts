@@ -1,0 +1,415 @@
+/**
+ * Pure scene builder: converts the domain model + UI state into renderable
+ * primitives (world coordinates). Testable without WebGL.
+ */
+import type { Project } from "../core/model/types.ts";
+import type { SolverResult } from "../core/model/results.ts";
+import type { ValidationReport } from "../core/validator/validator.ts";
+import type { Camera } from "./camera.ts";
+import { COLORS, type Color, type Primitive, type TextPrimitive, type Vec2 } from "./primitives.ts";
+import { angleOf, arrowPrimitives, rigidGroupArcs, supportPrimitives } from "./geometry.ts";
+import { buildGrid } from "./grid.ts";
+import { buildDofMap } from "../solver/dof-map.ts";
+
+export type DiagramMode = "none" | "axial" | "shear" | "moment";
+
+export interface LiveDraw {
+  from: Vec2;
+  to: Vec2;
+  length: number;
+  angleDeg: number;
+  nearestDistance: number | null;
+}
+
+export interface SceneInput {
+  project: Project;
+  camera: Camera;
+  showGrid: boolean;
+  selectedNodeId: string | null;
+  selectedMemberId: string | null;
+  selectedLoadIndex: number | null;
+  hoveredNodeId: string | null;
+  hoveredMemberId: string | null;
+  hoveredLoadIndex: number | null;
+  hoveredRigidArc: { nodeId: string; groupIndex: number } | null;
+  validation: ValidationReport | null;
+  liveDraw: LiveDraw | null;
+  results: SolverResult | null;
+  diagramMode: DiagramMode;
+  showDeformed: boolean;
+  showReactions: boolean;
+  deformationScale: number;
+  showLabels: boolean;
+  showLoads: boolean;
+}
+
+function px(camera: Camera, pixels: number): number {
+  return pixels / camera.scale;
+}
+
+function text(
+  position: Vec2,
+  value: string,
+  color: string,
+  options: Partial<Omit<TextPrimitive, "kind" | "position" | "text" | "color">> = {},
+): TextPrimitive {
+  return { kind: "text", position, text: value, color, ...options };
+}
+
+export function buildScene(input: SceneInput): Primitive[] {
+  const { project, camera } = input;
+  const primitives: Primitive[] = [];
+  const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
+  const memberById = new Map(project.members.map((m) => [m.id, m]));
+
+  if (input.showGrid) primitives.push(...buildGrid(camera));
+
+  const errorNodes = new Set<string>();
+  const warningNodes = new Set<string>();
+  const errorMembers = new Set<string>();
+  const warningMembers = new Set<string>();
+  for (const issue of input.validation?.issues ?? []) {
+    if (issue.nodeId) (issue.severity === "error" ? errorNodes : warningNodes).add(issue.nodeId);
+    if (issue.memberId) (issue.severity === "error" ? errorMembers : warningMembers).add(issue.memberId);
+  }
+
+  // Members belonging to a hovered rigid group are highlighted together.
+  const hoveredGroupMembers = new Set<string>();
+  if (input.hoveredRigidArc) {
+    const dofMap = buildDofMap(project);
+    const group = dofMap.groupsByNode.get(input.hoveredRigidArc.nodeId)?.[input.hoveredRigidArc.groupIndex];
+    for (const key of group ?? []) hoveredGroupMembers.add(key.split("|")[0]!);
+  }
+
+  // --- members -------------------------------------------------------------
+  for (const member of project.members) {
+    const a = nodeById.get(member.nodeI);
+    const b = nodeById.get(member.nodeJ);
+    if (!a || !b) continue;
+    let color: Color = COLORS.member;
+    let width = 2.5;
+    if (errorMembers.has(member.id)) color = COLORS.memberError;
+    else if (warningMembers.has(member.id)) color = COLORS.memberWarning;
+    if (hoveredGroupMembers.has(member.id)) {
+      color = COLORS.rigidArcHover;
+      width = 4;
+    }
+    if (input.hoveredMemberId === member.id) {
+      color = COLORS.memberHover;
+      width = 4;
+    }
+    if (input.selectedMemberId === member.id) {
+      color = COLORS.memberSelected;
+      width = 4;
+    }
+    primitives.push({ kind: "line", a, b, color, width });
+  }
+
+  // --- deformed shape ------------------------------------------------------
+  if (input.results && input.showDeformed) {
+    const dispByNode = new Map(input.results.displacements.map((d) => [d.nodeId, d]));
+    const deformedPos = (nodeId: string): Vec2 | null => {
+      const node = nodeById.get(nodeId);
+      if (!node) return null;
+      const d = dispByNode.get(nodeId);
+      if (!d) return node;
+      return {
+        x: node.x + d.ux * input.deformationScale,
+        y: node.y + d.uy * input.deformationScale,
+      };
+    };
+    for (const member of project.members) {
+      const a = deformedPos(member.nodeI);
+      const b = deformedPos(member.nodeJ);
+      if (!a || !b) continue;
+      primitives.push({ kind: "line", a, b, color: COLORS.deformed, width: 2 });
+    }
+  }
+
+  // --- diagrams ------------------------------------------------------------
+  if (input.results && input.diagramMode !== "none") {
+    primitives.push(...buildDiagrams(input, nodeById));
+  }
+
+  // --- supports ------------------------------------------------------------
+  const supportSize = px(camera, 11);
+  for (const support of project.supports) {
+    const node = nodeById.get(support.nodeId);
+    if (!node) continue;
+    primitives.push(...supportPrimitives(node, support.kind, supportSize, COLORS.support));
+  }
+
+  // --- loads ---------------------------------------------------------------
+  if (input.showLoads) primitives.push(...buildLoads(input, nodeById, memberById));
+
+  // --- reactions -----------------------------------------------------------
+  if (input.results && input.showReactions) primitives.push(...buildReactions(input, nodeById));
+
+  // --- rigid connection group arcs ----------------------------------------
+  primitives.push(...buildRigidArcs(input, nodeById, memberById));
+
+  // --- nodes ---------------------------------------------------------------
+  const nodeRadius = px(camera, 4);
+  for (const node of project.nodes) {
+    let color: Color = COLORS.node;
+    if (errorNodes.has(node.id)) color = COLORS.memberError;
+    else if (warningNodes.has(node.id)) color = COLORS.memberWarning;
+    if (input.hoveredNodeId === node.id) color = COLORS.memberHover;
+    if (input.selectedNodeId === node.id) color = COLORS.nodeSelected;
+    primitives.push({ kind: "circle", center: node, radius: nodeRadius, color, width: 1, fill: true });
+    if (input.showLabels) {
+      primitives.push(
+        text({ x: node.x + px(camera, 8), y: node.y + px(camera, 10) }, node.id, "#334155", {
+          size: 11,
+          align: "left",
+          baseline: "bottom",
+        }),
+      );
+    }
+  }
+
+  // --- live drawing preview ------------------------------------------------
+  if (input.liveDraw) {
+    const { from, to, length, angleDeg, nearestDistance } = input.liveDraw;
+    primitives.push({ kind: "line", a: from, b: to, color: COLORS.preview, width: 2 });
+    const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+    primitives.push(
+      text(
+        { x: mid.x, y: mid.y + px(camera, 16) },
+        `L=${length.toFixed(3)} m  ∠${angleDeg.toFixed(1)}°` +
+          (nearestDistance !== null ? `  d=${nearestDistance.toFixed(3)} m` : ""),
+        "#0f172a",
+        { size: 12, bold: true },
+      ),
+    );
+  }
+
+  return primitives;
+}
+
+function formatDiagramValue(mode: DiagramMode, value: number): string {
+  const unit = mode === "moment" ? "kN·m" : "kN";
+  return `${(value / 1000).toFixed(2)} ${unit}`;
+}
+
+function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: number }>): Primitive[] {
+  const { project, camera, results, diagramMode } = input;
+  if (!results || diagramMode === "none") return [];
+  const resultById = new Map(results.members.map((m) => [m.memberId, m]));
+  const field = diagramMode === "axial" ? "axial" : diagramMode === "shear" ? "shear" : "moment";
+  const color =
+    diagramMode === "axial"
+      ? COLORS.diagramAxial
+      : diagramMode === "shear"
+        ? COLORS.diagramShear
+        : COLORS.diagramMoment;
+
+  let maxValue = 0;
+  let maxLength = 0;
+  for (const member of project.members) {
+    const mr = resultById.get(member.id);
+    if (!mr) continue;
+    const value =
+      diagramMode === "axial" ? mr.maxAbsAxial : diagramMode === "shear" ? mr.maxAbsShear : mr.maxAbsMoment;
+    maxValue = Math.max(maxValue, value);
+    maxLength = Math.max(maxLength, mr.length);
+  }
+  if (maxValue <= 0 || maxLength <= 0) return [];
+  const scale = (0.25 * maxLength) / maxValue;
+  const fill: Color = [color[0], color[1], color[2], 0.18];
+  const primitives: Primitive[] = [];
+
+  for (const member of project.members) {
+    const a = nodeById.get(member.nodeI);
+    const b = nodeById.get(member.nodeJ);
+    const mr = resultById.get(member.id);
+    if (!a || !b || !mr) continue;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const L = Math.hypot(dx, dy);
+    if (L === 0) continue;
+    const nx = -dy / L;
+    const ny = dx / L;
+    const points = mr[field];
+    const base: Vec2[] = [];
+    const offset: Vec2[] = [];
+    let peak = points[0]!;
+    for (const pt of points) {
+      const t = pt.s / L;
+      const bx = a.x + dx * t;
+      const by = a.y + dy * t;
+      base.push({ x: bx, y: by });
+      offset.push({ x: bx + nx * pt.value * scale, y: by + ny * pt.value * scale });
+      if (Math.abs(pt.value) > Math.abs(peak.value)) peak = pt;
+    }
+    primitives.push({ kind: "polygon", points: [...base, ...offset.slice().reverse()], color: fill });
+    primitives.push({ kind: "polyline", points: offset, color, width: 1.5 });
+    primitives.push({ kind: "polyline", points: base, color, width: 1 });
+
+    const t = peak.s / L;
+    const lx = a.x + dx * t + nx * peak.value * scale;
+    const ly = a.y + dy * t + ny * peak.value * scale;
+    primitives.push(
+      text({ x: lx, y: ly + px(camera, 10) }, formatDiagramValue(diagramMode, peak.value), "#0f172a", {
+        size: 10,
+        bold: true,
+      }),
+    );
+  }
+  return primitives;
+}
+
+function buildLoads(
+  input: SceneInput,
+  nodeById: Map<string, { x: number; y: number }>,
+  memberById: Map<string, { nodeI: string; nodeJ: string }>,
+): Primitive[] {
+  const { project, camera } = input;
+  const primitives: Primitive[] = [];
+  const arrowLen = px(camera, 34);
+  const head = px(camera, 9);
+  for (let index = 0; index < project.loads.length; index++) {
+    const load = project.loads[index]!;
+    const selected = input.selectedLoadIndex === index;
+    const hovered = input.hoveredLoadIndex === index;
+    const color = selected ? COLORS.loadSelected : hovered ? COLORS.loadHover : COLORS.load;
+    const labelColor = selected ? "#1d4ed8" : hovered ? "#047857" : "#9f1239";
+    if (load.kind === "nodal") {
+      const node = nodeById.get(load.nodeId);
+      if (!node) continue;
+      const mag = Math.hypot(load.fx, load.fy);
+      if (mag > 0) {
+        const dirx = load.fx / mag;
+        const diry = load.fy / mag;
+        const from = { x: node.x - dirx * arrowLen, y: node.y - diry * arrowLen };
+        primitives.push(...arrowPrimitives(from, node, color, selected ? 3 : 2, head));
+        primitives.push(
+          text({ x: from.x, y: from.y + px(camera, 12) }, `${(mag / 1000).toFixed(2)} kN`, labelColor, {
+            size: 11,
+          }),
+        );
+      }
+      if (load.mz !== 0) {
+        const r = px(camera, 18);
+        const end = load.mz > 0 ? Math.PI * 1.5 : -Math.PI * 1.5;
+        primitives.push({ kind: "arc", center: node, radius: r, startAngle: 0, endAngle: end, color, width: selected ? 3 : 2 });
+        primitives.push(
+          text({ x: node.x + r * 1.4, y: node.y + r * 0.6 }, `${(load.mz / 1000).toFixed(2)} kN·m`, labelColor, {
+            size: 11,
+          }),
+        );
+      }
+    } else if (load.kind === "member-udl") {
+      const member = memberById.get(load.memberId);
+      if (!member) continue;
+      const a = nodeById.get(member.nodeI);
+      const b = nodeById.get(member.nodeJ);
+      if (!a || !b || load.qy === 0) continue;
+      const dir = load.qy > 0 ? 1 : -1;
+      const offset = px(camera, 24);
+      const offsetVec = { x: 0, y: -dir * offset };
+      const rectangle = [
+        a,
+        b,
+        { x: b.x + offsetVec.x, y: b.y + offsetVec.y },
+        { x: a.x + offsetVec.x, y: a.y + offsetVec.y },
+      ];
+      const fill: Color = [color[0], color[1], color[2], selected ? 0.22 : 0.12];
+      const outline: Color = [color[0], color[1], color[2], 0.55];
+      primitives.push({ kind: "polygon", points: rectangle, color: fill });
+      primitives.push({ kind: "polyline", points: rectangle, closed: true, color: outline, width: 1 });
+      const count = 5;
+      for (let i = 0; i < count; i++) {
+        const t = (i + 0.5) / count;
+        const x = a.x + (b.x - a.x) * t;
+        const y = a.y + (b.y - a.y) * t;
+        const from = { x, y: y - dir * offset };
+        primitives.push(...arrowPrimitives(from, { x, y }, color, selected ? 2 : 1.5, px(camera, 7)));
+      }
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - dir * offset };
+      primitives.push(
+        text({ x: mid.x, y: mid.y - dir * px(camera, 10) }, `${(Math.abs(load.qy) / 1000).toFixed(2)} kN/m`, labelColor, {
+          size: 11,
+        }),
+      );
+    }
+  }
+  return primitives;
+}
+
+function buildReactions(input: SceneInput, nodeById: Map<string, { x: number; y: number }>): Primitive[] {
+  const { results, camera } = input;
+  if (!results) return [];
+  const primitives: Primitive[] = [];
+  const arrowLen = px(camera, 34);
+  const head = px(camera, 9);
+  for (const reaction of results.reactions) {
+    const node = nodeById.get(reaction.nodeId);
+    if (!node) continue;
+    const mag = Math.hypot(reaction.fx, reaction.fy);
+    if (mag > 1e-6) {
+      const dirx = reaction.fx / mag;
+      const diry = reaction.fy / mag;
+      const to = { x: node.x + dirx * arrowLen, y: node.y + diry * arrowLen };
+      primitives.push(...arrowPrimitives(node, to, COLORS.reaction, 2, head));
+      primitives.push(
+        text({ x: to.x, y: to.y + px(camera, 12) }, `${(mag / 1000).toFixed(2)} kN`, "#065f46", { size: 11 }),
+      );
+    }
+    if (Math.abs(reaction.mz) > 1e-6) {
+      const r = px(camera, 18);
+      const end = reaction.mz > 0 ? Math.PI * 1.5 : -Math.PI * 1.5;
+      primitives.push({ kind: "arc", center: node, radius: r, startAngle: 0, endAngle: end, color: COLORS.reaction, width: 2 });
+      primitives.push(
+        text({ x: node.x + r * 1.4, y: node.y - r * 0.6 }, `${(reaction.mz / 1000).toFixed(2)} kN·m`, "#065f46", {
+          size: 11,
+        }),
+      );
+    }
+  }
+  return primitives;
+}
+
+function buildRigidArcs(
+  input: SceneInput,
+  nodeById: Map<string, { x: number; y: number }>,
+  memberById: Map<string, { nodeI: string; nodeJ: string }>,
+): Primitive[] {
+  const { project, camera } = input;
+  const primitives: Primitive[] = [];
+  const dofMap = buildDofMap(project);
+  const radius = px(camera, 17);
+  for (const [nodeId, groups] of dofMap.groupsByNode) {
+    const node = nodeById.get(nodeId);
+    if (!node) continue;
+    for (let gi = 0; gi < groups.length; gi++) {
+      const group = groups[gi]!;
+      if (group.length < 2) continue;
+      const angles: number[] = [];
+      for (const key of group) {
+        const [memberId, end] = key.split("|") as [string, "i" | "j"];
+        const member = memberById.get(memberId);
+        if (!member) continue;
+        const other = nodeById.get(end === "i" ? member.nodeJ : member.nodeI);
+        if (!other) continue;
+        angles.push(angleOf(node, other));
+      }
+      const hovered = input.hoveredRigidArc?.nodeId === nodeId && input.hoveredRigidArc.groupIndex === gi;
+      const color = hovered ? COLORS.rigidArcHover : COLORS.rigidArc;
+      for (const arc of rigidGroupArcs(angles)) {
+        primitives.push({
+          kind: "arc",
+          center: node,
+          radius,
+          startAngle: arc.startAngle,
+          endAngle: arc.endAngle,
+          color,
+          width: hovered ? 3 : 2,
+        });
+      }
+    }
+  }
+  return primitives;
+}
+
+

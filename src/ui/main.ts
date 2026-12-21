@@ -1,5 +1,34 @@
 import "./styles.css";
-import type { SolverRequest, SolverResponse } from "../solver/worker";
+import type { Project, SupportKind } from "../core/model/types.ts";
+import type { SolverResult } from "../core/model/results.ts";
+import { createEmptyProject, parseProjectJson, serializeProject } from "../core/schema/schema.ts";
+import { validateProject } from "../core/validator/validator.ts";
+import { computeIndicativeChecks } from "../core/checks/indicative.ts";
+import { History } from "../core/history.ts";
+import * as editing from "../core/model/editing.ts";
+import type { SolverRequest, SolverResponse } from "../solver/worker.ts";
+import { Editor, type ContextTarget, type EditorHost } from "./editor.ts";
+import { ContextMenu, type ContextMenuItem } from "./context-menu.ts";
+import { ModalHost, alertDialog, confirmDialog } from "./modal.ts";
+import { renderRibbon, type RibbonCallbacks, type RibbonState, type RibbonTab } from "./ribbon.ts";
+import {
+  openProjectOptions,
+  openProgressDialog,
+  openSaveSolvedPrompt,
+  openSolverSettings,
+} from "./dialogs.ts";
+import { openNodalLoadDialog, openMemberLoadDialog } from "./load-dialogs.ts";
+import { openLibraryDialog } from "./library-dialog.ts";
+import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
+import { downloadText, pickTextFile, projectFilename, solvedFilename } from "./io.ts";
+import { el } from "./dom.ts";
+import {
+  formatLength,
+  formatStress,
+  lengthUnitLabel,
+  forceUnitLabel,
+  stressUnitLabel,
+} from "./units.ts";
 
 declare global {
   interface Window {
@@ -11,74 +40,875 @@ declare global {
 }
 
 const canvas = document.getElementById("viewport") as HTMLCanvasElement;
-const workerStatus = document.getElementById("worker-status");
+const overlayCanvas = document.getElementById("overlay") as HTMLCanvasElement;
+const ribbonPanel = document.getElementById("ribbon-panel") as HTMLElement;
+const workerStatus = document.getElementById("worker-status") as HTMLElement;
+const statusBar = document.getElementById("status-bar") as HTMLElement;
+const propertiesPanel = document.getElementById("properties-panel") as HTMLElement;
+const modalRoot = document.getElementById("modal-root") as HTMLElement;
 
-function initCanvas(): boolean {
-  const gl = canvas.getContext("webgl2");
-  if (!gl) {
-    workerStatus?.replaceChildren("WebGL2 unavailable");
-    return false;
-  }
+const modalHost = new ModalHost(modalRoot);
+const history = new History<Project>((state) => structuredClone(state));
+const contextMenu = new ContextMenu();
 
-  const resize = () => {
-    const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
-    const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clearColor(0.973, 0.98, 0.988, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-  };
+let project: Project = createEmptyProject("Frame2D project");
+let activeTab: RibbonTab = "file";
+let dirty = false;
+let supportKind: SupportKind = "pin";
+let materialId = "steel-S235";
+let sectionTypeId = "HEA200";
+let statusMessage = "";
+let solverVersion: string | null = null;
 
-  resize();
-  new ResizeObserver(resize).observe(canvas);
-  return true;
+window.__frame2d = { webgl2: false, solverVersion: null };
+
+// --- solver worker ---------------------------------------------------------
+
+interface PendingSolve {
+  resolve: (result: SolverResult) => void;
+  reject: (error: Error & { code?: string }) => void;
+  onProgress?: (progress: number, stage: string) => void;
 }
 
-const webgl2 = initCanvas();
-window.__frame2d = { webgl2, solverVersion: null };
+const pendingSolves = new Map<string, PendingSolve>();
+let requestCounter = 0;
 
 // The solver worker is bundled as a separate entry point at `./solver-worker.js`
-// (see scripts/dev.ts and scripts/build.ts). Resolving it against
-// document.baseURI keeps it working on localhost and under a GitHub Pages
-// project subpath.
+// (see scripts/dev.ts and scripts/build.ts).
 export function solverWorkerUrl(base: string = document.baseURI): URL {
   return new URL("./solver-worker.js", base);
 }
 
-let worker: Worker;
-try {
-  worker = new Worker(solverWorkerUrl(), { type: "module" });
-} catch (error) {
-  workerStatus?.replaceChildren(`Worker failed: ${String(error)}`);
-  throw error;
-}
+const worker = new Worker(solverWorkerUrl(), { type: "module" });
 
 worker.onmessage = (event: MessageEvent<SolverResponse>) => {
   const response = event.data;
   if (response.type === "pong") {
-    if (window.__frame2d) window.__frame2d.solverVersion = response.solverVersion;
-    workerStatus?.replaceChildren(`Solver worker v${response.solverVersion} ready`);
+    solverVersion = response.solverVersion;
+    if (window.__frame2d) window.__frame2d.solverVersion = solverVersion;
+    workerStatus.textContent = `Solver worker v${solverVersion} ready`;
+    return;
+  }
+  if (response.type === "progress") {
+    pendingSolves.get(response.requestId)?.onProgress?.(response.progress, response.stage);
+    return;
+  }
+  const pending = pendingSolves.get(response.requestId);
+  if (!pending) return;
+  pendingSolves.delete(response.requestId);
+  if (response.type === "result") {
+    pending.resolve(response.result);
+  } else if (response.type === "error") {
+    const error = new Error(response.message) as Error & { code?: string };
+    error.code = response.code;
+    pending.reject(error);
   }
 };
 
 worker.onerror = (event) => {
-  workerStatus?.replaceChildren(`Worker error: ${event.message}`);
+  workerStatus.textContent = `Worker error: ${event.message}`;
 };
+
+function solveInWorker(
+  input: Project,
+  onProgress?: (progress: number, stage: string) => void,
+): Promise<SolverResult> {
+  return new Promise((resolve, reject) => {
+    const requestId = `req-${++requestCounter}`;
+    pendingSolves.set(requestId, { resolve, reject, onProgress });
+    const { results: _ignored, ...projectInput } = input;
+    const request: SolverRequest = { type: "solve", requestId, project: projectInput };
+    worker.postMessage(request);
+  });
+}
 
 const ping: SolverRequest = { type: "ping" };
 worker.postMessage(ping);
 
-// Ribbon tab selection (minimal shell until the real ribbon is implemented).
-for (const tab of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
-  tab.addEventListener("click", () => {
-    for (const other of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
-      const active = other === tab;
-      other.classList.toggle("is-active", active);
-      other.setAttribute("aria-selected", String(active));
+
+// --- UI state helpers ------------------------------------------------------
+
+let editor: Editor;
+
+function setStatus(message: string): void {
+  statusMessage = message;
+  updateStatusBar();
+}
+
+function markDirty(): void {
+  dirty = true;
+  document.title = `Frame2D — ${project.name}${dirty ? " *" : ""}`;
+}
+
+function updateStatusBar(): void {
+  const validation = validateProject(project);
+  const issueCount = validation.errors.length + validation.warnings.length;
+  const parts = [
+    `📐 ${project.nodes.length} nodes · ${project.members.length} members · ${project.supports.length} supports`,
+    issueCount > 0
+      ? `⚠️ ${validation.errors.length} errors, ${validation.warnings.length} warnings`
+      : "✅ No issues",
+    `Units: ${lengthUnitLabel(project.options.lengthUnit)} / ${forceUnitLabel(project.options.forceUnit)} / ${stressUnitLabel(project.options.stressUnit)}`,
+    activeTab === "results" ? "🔒 Read-only results" : "✏️ Editable",
+  ];
+  if (statusMessage) parts.push(statusMessage);
+  statusBar.textContent = parts.join("  |  ");
+  statusBar.title = validation.issues.map((i) => `${i.severity}: ${i.message}`).join("\n");
+}
+
+function refreshRibbon(): void {
+  const state: RibbonState = {
+    activeTab,
+    tool: editor.tool,
+    snapEnabled: editor.snapEnabled,
+    showGrid: editor.showGrid,
+    showLabels: editor.showLabels,
+    showLoads: editor.showLoads,
+    diagramMode: editor.diagramMode,
+    showDeformed: editor.showDeformed,
+    showReactions: editor.showReactions,
+    deformationScale: editor.deformationScale,
+    project,
+    readOnly: activeTab === "results",
+    hasResults: Boolean(project.results),
+    selectedNodeId: editor.selectedNodeId,
+    selectedMemberId: editor.selectedMemberId,
+    canUndo: history.canUndo(),
+    canRedo: history.canRedo(),
+  };
+  renderRibbon(ribbonPanel, state, ribbonCallbacks);
+}
+
+function refreshProperties(): void {
+  renderPropertiesPanel(propertiesPanel, propertiesContext);
+}
+
+function refresh(): void {
+  editor.readOnly = activeTab === "results";
+  editor.requestRender();
+  updateStatusBar();
+  refreshRibbon();
+  refreshProperties();
+}
+
+function setActiveTab(tab: RibbonTab): void {
+  activeTab = tab;
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
+    const active = button.dataset.tab === tab;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", String(active));
+  }
+  refresh();
+}
+
+// --- model mutation & dialogs ---------------------------------------------
+
+async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
+  if (activeTab === "results") {
+    setStatus("Results view is read-only — switch to Draw / Edit to modify.");
+    return false;
+  }
+  const before = structuredClone(project);
+  if (project.results) {
+    const ok = await confirmDialog(
+      modalHost,
+      "Clear results?",
+      "Modifying the model will clear the current results. Continue?",
+      "Modify & clear",
+      "Cancel",
+    );
+    if (!ok) {
+      editor.requestRender();
+      return false;
+    }
+    delete project.results;
+  }
+  history.push(before);
+  fn(project);
+  markDirty();
+  refresh();
+  return true;
+}
+
+async function commitNodeMove(nodeId: string, original: { x: number; y: number }): Promise<void> {
+  const before = structuredClone(project);
+  editing.moveNode(before, nodeId, original.x, original.y);
+  if (project.results) {
+    const ok = await confirmDialog(
+      modalHost,
+      "Clear results?",
+      "Moving a node will clear the current results. Continue?",
+      "Move & clear",
+      "Cancel",
+    );
+    if (!ok) {
+      editing.moveNode(project, nodeId, original.x, original.y);
+      editor.requestRender();
+      return;
+    }
+    delete project.results;
+    if (activeTab === "results") setActiveTab("draw");
+  }
+  history.push(before);
+  markDirty();
+  refresh();
+}
+
+function undo(): void {
+  const previous = history.undo(project);
+  if (!previous) {
+    setStatus("Nothing to undo");
+    return;
+  }
+  project = previous;
+  editor.setSelection(null, null);
+  if (activeTab === "results" && !project.results) setActiveTab("draw");
+  markDirty();
+  refresh();
+  setStatus("↩️ Undo");
+}
+
+function redo(): void {
+  const next = history.redo(project);
+  if (!next) {
+    setStatus("Nothing to redo");
+    return;
+  }
+  project = next;
+  editor.setSelection(null, null);
+  if (activeTab === "results" && !project.results) setActiveTab("draw");
+  markDirty();
+  refresh();
+  setStatus("↪️ Redo");
+}
+
+async function editNodalLoad(nodeId: string): Promise<void> {
+  const existing = project.loads.find((l) => l.kind === "nodal" && l.nodeId === nodeId);
+  const current =
+    existing && existing.kind === "nodal"
+      ? { fx: existing.fx, fy: existing.fy, mz: existing.mz }
+      : { fx: 0, fy: 0, mz: 0 };
+  const input = await openNodalLoadDialog(modalHost, project, nodeId, current);
+  if (!input) return;
+  await mutateProject((p) => {
+    p.loads = p.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
+    if (input.fx !== 0 || input.fy !== 0 || input.mz !== 0) {
+      p.loads.push({ kind: "nodal", nodeId, fx: input.fx, fy: input.fy, mz: input.mz });
     }
   });
 }
+
+async function editMemberLoad(memberId: string): Promise<void> {
+  const existing = project.loads.find((l) => l.kind === "member-udl" && l.memberId === memberId);
+  const current = existing && existing.kind === "member-udl" ? existing.qy : 0;
+  const qy = await openMemberLoadDialog(modalHost, project, memberId, current);
+  if (qy === null) return;
+  await mutateProject((p) => editing.setMemberUdl(p, memberId, qy));
+}
+
+function setSupportAt(nodeId: string, kind: SupportKind): void {
+  void mutateProject((p) => {
+    p.supports = p.supports.filter((s) => s.nodeId !== nodeId);
+    p.supports.push({ nodeId, kind });
+  });
+}
+
+function addSupportAtPoint(point: { x: number; y: number }, kind: SupportKind): void {
+  void mutateProject((p) => {
+    const node = editing.ensureNodeAt(p, point, 0.05);
+    p.supports = p.supports.filter((s) => s.nodeId !== node.id);
+    p.supports.push({ nodeId: node.id, kind });
+  });
+}
+
+function splitMemberAt(memberId: string, point: { x: number; y: number }): void {
+  void mutateProject((p) => {
+    editing.splitMember(p, memberId, point);
+  });
+}
+
+function removeSupportAt(nodeId: string): void {
+  void mutateProject((p) => {
+    p.supports = p.supports.filter((s) => s.nodeId !== nodeId);
+  });
+}
+
+function deleteNode(nodeId: string): void {
+  editor.setSelection(null, null, null);
+  void mutateProject((p) => editing.removeNode(p, nodeId));
+}
+
+function deleteMember(memberId: string): void {
+  editor.setSelection(null, null, null);
+  void mutateProject((p) => editing.removeMember(p, memberId));
+}
+
+function deleteLoad(index: number): void {
+  editor.setSelection(null, null, null);
+  void mutateProject((p) => {
+    p.loads.splice(index, 1);
+  });
+}
+
+function breakRigidGroupAt(nodeId: string): void {
+  void mutateProject((p) => editing.breakRigidGroup(p, nodeId));
+}
+
+function addNodeAtPoint(point: { x: number; y: number }): void {
+  void mutateProject((p) => {
+    editing.ensureNodeAt(p, point, 0.05);
+  });
+}
+
+function addNodalLoadAtPoint(point: { x: number; y: number }): void {
+  let nodeId: string | null = null;
+  void mutateProject((p) => {
+    nodeId = editing.ensureNodeAt(p, point, 0.05).id;
+  }).then(() => {
+    if (nodeId) void editNodalLoad(nodeId);
+  });
+}
+
+function openContextMenu(clientX: number, clientY: number, target: ContextTarget): void {
+  const items: ContextMenuItem[] = [];
+  const readOnly = activeTab === "results";
+  if (!readOnly) {
+    if (target.supportKind && target.nodeId) {
+      const nodeId = target.nodeId;
+      items.push(
+        { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
+        { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
+        { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
+        { label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) },
+        {
+          label: "✋ Move support",
+          onSelect: () => {
+            editor.setTool("move");
+            refreshRibbon();
+          },
+        },
+        { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
+      );
+    } else if (target.nodeId) {
+      const nodeId = target.nodeId;
+      const hasSupport = project.supports.some((s) => s.nodeId === nodeId);
+      items.push(
+        { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
+        { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
+        { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
+      );
+      if (hasSupport) {
+        items.push({ label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) });
+      }
+      items.push(
+        { label: "⬇️ Add nodal load…", onSelect: () => void editNodalLoad(nodeId) },
+        {
+          label: "✋ Move node",
+          onSelect: () => {
+            editor.setTool("move");
+            refreshRibbon();
+          },
+        },
+        {
+          label: "📏 Draw member from here",
+          onSelect: () => {
+            editor.setTool("member");
+            refreshRibbon();
+          },
+        },
+        { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
+      );
+    } else if (target.memberId) {
+      const memberId = target.memberId;
+      items.push(
+        { label: "📉 Add uniform load…", onSelect: () => void editMemberLoad(memberId) },
+        { label: "✂️ Split member here", onSelect: () => splitMemberAt(memberId, target.world) },
+        { label: "🗑️ Delete member", onSelect: () => deleteMember(memberId) },
+      );
+    } else if (target.loadIndex !== null) {
+      const index = target.loadIndex;
+      const load = project.loads[index];
+      if (load) {
+        if (load.kind === "nodal") {
+          items.push({ label: "⬇️ Edit nodal load…", onSelect: () => void editNodalLoad(load.nodeId) });
+        } else {
+          items.push({
+            label: "📉 Edit uniform load…",
+            onSelect: () => void editMemberLoad(load.memberId),
+          });
+        }
+        items.push({ label: "🗑️ Delete load", onSelect: () => deleteLoad(index) });
+      }
+    } else if (target.rigidArc) {
+      const nodeId = target.rigidArc.nodeId;
+      items.push(
+        { label: "🔓 Break rigid group", onSelect: () => breakRigidGroupAt(nodeId) },
+        { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
+      );
+    } else {
+      items.push(
+        {
+          label: "📏 Draw member from here",
+          onSelect: () => {
+            editor.setTool("member");
+            refreshRibbon();
+          },
+        },
+        { label: "🧱 Add pin support here", onSelect: () => addSupportAtPoint(target.world, "pin") },
+        { label: "🧱 Add roller support here", onSelect: () => addSupportAtPoint(target.world, "roller") },
+        { label: "🧱 Add fixed support here", onSelect: () => addSupportAtPoint(target.world, "fixed") },
+        { label: "⬇️ Add nodal load here", onSelect: () => addNodalLoadAtPoint(target.world) },
+        { label: "➕ Add node here", onSelect: () => addNodeAtPoint(target.world) },
+      );
+    }
+    items.push({ label: "", separator: true, onSelect: () => {} });
+  }
+  items.push(
+    { label: "↩️ Undo", onSelect: undo, disabled: !history.canUndo() },
+    { label: "↪️ Redo", onSelect: redo, disabled: !history.canRedo() },
+    { label: "🎯 Zoom fit", onSelect: () => editor.zoomToFit() },
+  );
+  contextMenu.open(clientX, clientY, items);
+}
+
+const editorHost: EditorHost = {
+  getProject: () => project,
+  getResults: () => project.results ?? null,
+  mutate: (fn) => {
+    void mutateProject(fn);
+  },
+  commitNodeMove: (nodeId, original) => {
+    void commitNodeMove(nodeId, original);
+  },
+  onSelectionChanged: (nodeId, memberId, loadIndex) => {
+    if (loadIndex !== null) setStatus(`Selected load #${loadIndex + 1}`);
+    else if (memberId) setStatus(`Selected member ${memberId}`);
+    else if (nodeId) setStatus(`Selected node ${nodeId}`);
+    else setStatus("");
+    refreshProperties();
+  },
+  onStatus: (text) => setStatus(text),
+  openNodalLoadDialog: (nodeId) => {
+    void editNodalLoad(nodeId);
+  },
+  openMemberLoadDialog: (memberId) => {
+    void editMemberLoad(memberId);
+  },
+  openContextMenu: (clientX, clientY, target) => openContextMenu(clientX, clientY, target),
+  getSupportKind: () => supportKind,
+  getMaterialId: () => materialId,
+  getSectionTypeId: () => sectionTypeId,
+};
+
+const propertiesContext: PropertiesContext = {
+  get project() {
+    return project;
+  },
+  get selectedNodeId() {
+    return editor.selectedNodeId;
+  },
+  get selectedMemberId() {
+    return editor.selectedMemberId;
+  },
+  get selectedLoadIndex() {
+    return editor.selectedLoadIndex;
+  },
+  get defaults() {
+    return { materialId, sectionTypeId, supportKind };
+  },
+  onDefaultMaterial: (id) => {
+    materialId = id;
+    refreshProperties();
+  },
+  onDefaultSection: (id) => {
+    sectionTypeId = id;
+    refreshProperties();
+  },
+  onDefaultSupport: (kind) => {
+    supportKind = kind;
+    refreshProperties();
+  },
+  onMemberMaterial: (memberId, id) => {
+    void mutateProject((p) => {
+      const member = p.members.find((m) => m.id === memberId);
+      if (member) member.materialId = id;
+    });
+  },
+  onMemberSection: (memberId, id) => {
+    void mutateProject((p) => {
+      const member = p.members.find((m) => m.id === memberId);
+      if (member) member.sectionTypeId = id;
+    });
+  },
+  onMemberUdl: (memberId, qy) => {
+    void mutateProject((p) => editing.setMemberUdl(p, memberId, qy));
+  },
+  onNodeMove: (nodeId, x, y) => {
+    void mutateProject((p) => editing.moveNode(p, nodeId, x, y));
+  },
+  onNodeSupport: (nodeId, kind) => {
+    void mutateProject((p) => {
+      p.supports = p.supports.filter((s) => s.nodeId !== nodeId);
+      if (kind) p.supports.push({ nodeId, kind });
+    });
+  },
+  onEditNodalLoad: (nodeId) => {
+    void editNodalLoad(nodeId);
+  },
+  onRemoveNodalLoad: (nodeId) => {
+    void mutateProject((p) => {
+      p.loads = p.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
+    });
+  },
+  onDeleteNode: (nodeId) => {
+    editor.setSelection(null, null, null);
+    void mutateProject((p) => editing.removeNode(p, nodeId));
+  },
+  onDeleteMember: (memberId) => {
+    editor.setSelection(null, null, null);
+    void mutateProject((p) => editing.removeMember(p, memberId));
+  },
+  onDeleteLoad: (index) => {
+    editor.setSelection(null, null, null);
+    void mutateProject((p) => {
+      p.loads.splice(index, 1);
+    });
+  },
+  onUpdateNodalLoad: (index, values: NodalLoadValues) => {
+    void mutateProject((p) => {
+      const load = p.loads[index];
+      if (load && load.kind === "nodal") {
+        load.fx = values.fx;
+        load.fy = values.fy;
+        load.mz = values.mz;
+      }
+    });
+  },
+  onUpdateMemberLoad: (index, qy) => {
+    void mutateProject((p) => {
+      const load = p.loads[index];
+      if (load && load.kind === "member-udl") load.qy = qy;
+    });
+  },
+  onSplitMember: (memberId) => {
+    void mutateProject((p) => {
+      const member = p.members.find((m) => m.id === memberId);
+      if (!member) return;
+      const a = p.nodes.find((n) => n.id === member.nodeI);
+      const b = p.nodes.find((n) => n.id === member.nodeJ);
+      if (!a || !b) return;
+      editing.splitMember(p, memberId, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    });
+  },
+};
+
+
+// --- file operations -------------------------------------------------------
+
+async function newProject(): Promise<void> {
+  if (project.nodes.length > 0 || project.members.length > 0) {
+    const ok = await confirmDialog(
+      modalHost,
+      "New project",
+      "Discard the current project and start a new one?",
+      "New project",
+      "Cancel",
+    );
+    if (!ok) return;
+  }
+  project = createEmptyProject("Frame2D project");
+  history.clear();
+  dirty = false;
+  document.title = "Frame2D — 2D Frame Editor";
+  editor.setSelection(null, null);
+  editor.diagramMode = "none";
+  setActiveTab("file");
+  editor.zoomToFit();
+  setStatus("New project created");
+}
+
+async function loadProject(): Promise<void> {
+  const file = await pickTextFile();
+  if (!file) return;
+  try {
+    const parsed = parseProjectJson(file.text);
+    project = parsed;
+    history.clear();
+    dirty = false;
+    document.title = `Frame2D — ${project.name}`;
+    editor.setSelection(null, null);
+    editor.diagramMode = "none";
+    if (project.results) {
+      editor.deformationScale = computeDeformationScale(project, project.results);
+      setActiveTab("results");
+    } else {
+      setActiveTab("draw");
+    }
+    editor.zoomToFit();
+    setStatus(`Loaded ${file.name}`);
+  } catch (error) {
+    await alertDialog(
+      modalHost,
+      "Load failed",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+function saveProject(): void {
+  editing.embedUsedLibrary(project);
+  downloadText(projectFilename(project.name), serializeProject(project));
+  dirty = false;
+  document.title = `Frame2D — ${project.name}`;
+  setStatus("Project saved");
+}
+
+async function projectOptions(): Promise<void> {
+  const before = structuredClone(project);
+  const changed = await openProjectOptions(modalHost, project);
+  if (changed) {
+    history.push(before);
+    markDirty();
+    refresh();
+  }
+}
+
+async function solverSettings(): Promise<void> {
+  const before = structuredClone(project);
+  const previous = { ...project.solver };
+  const changed = await openSolverSettings(modalHost, project);
+  if (!changed) return;
+  if (project.results) {
+    const ok = await confirmDialog(
+      modalHost,
+      "Clear results?",
+      "Changing solver settings clears the current results. Continue?",
+      "Apply & clear",
+      "Cancel",
+    );
+    if (!ok) {
+      project.solver = previous;
+      refresh();
+      return;
+    }
+    delete project.results;
+    if (activeTab === "results") setActiveTab("draw");
+  }
+  history.push(before);
+  markDirty();
+  refresh();
+}
+
+async function library(): Promise<void> {
+  const before = structuredClone(project);
+  const changed = await openLibraryDialog(modalHost, project);
+  if (changed) {
+    history.push(before);
+    markDirty();
+    refresh();
+  }
+}
+
+function computeDeformationScale(p: Project, result: SolverResult): number {
+  if (result.maxDisplacement <= 0 || p.nodes.length === 0) return 1;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const node of p.nodes) {
+    minX = Math.min(minX, node.x);
+    maxX = Math.max(maxX, node.x);
+    minY = Math.min(minY, node.y);
+    maxY = Math.max(maxY, node.y);
+  }
+  const diagonal = Math.hypot(maxX - minX, maxY - minY) || 1;
+  const target = 0.08 * diagonal;
+  const scale = Math.max(1, Math.min(1e6, target / result.maxDisplacement));
+  return Number(scale.toPrecision(2));
+}
+
+
+async function runSolver(): Promise<void> {
+  if (project.members.length === 0) {
+    await alertDialog(modalHost, "Nothing to solve", "Draw at least one member first.");
+    return;
+  }
+  const progress = openProgressDialog(modalHost, "Solving…");
+  try {
+    const result = await solveInWorker(project, (value, stage) => progress.update(value, stage));
+    progress.close();
+    project.results = result;
+    editor.deformationScale = computeDeformationScale(project, result);
+    editor.diagramMode = "none";
+    editor.showDeformed = true;
+    editor.showReactions = true;
+    setActiveTab("results");
+    markDirty();
+    refresh();
+    editor.zoomToFit();
+    setStatus(`Solved with solver v${result.solverVersion}`);
+    const filename = await openSaveSolvedPrompt(modalHost, solvedFilename(project.name));
+    if (filename) {
+      editing.embedUsedLibrary(project);
+      downloadText(filename, serializeProject(project));
+      setStatus(`Solved project saved as ${filename}`);
+    }
+  } catch (error) {
+    progress.close();
+    const err = error as Error & { code?: string };
+    await alertDialog(modalHost, "Solver error", `${err.code ? `[${err.code}] ` : ""}${err.message}`);
+    setStatus("Solver failed");
+  }
+}
+
+async function showChecks(): Promise<void> {
+  if (!project.results) {
+    await alertDialog(modalHost, "No results", "Run the solver first.");
+    return;
+  }
+  const checks = computeIndicativeChecks(project, project.results);
+  const headers = ["Member", "Axial σ", "Bending σ", "Utilization", "Max δ", "Limit L/250", "Deflection"];
+  const rows = checks.members.map((c) =>
+    el(
+      "tr",
+      {},
+      el("td", { text: c.memberId }),
+      el("td", { text: formatStress(c.axialStress, project.options.stressUnit) }),
+      el("td", { text: formatStress(c.bendingStress, project.options.stressUnit) }),
+      el("td", { text: `${(c.utilization * 100).toFixed(1)}%`, class: c.stressOk ? "ok" : "bad" }),
+      el("td", { text: formatLength(c.maxDeflection, project.options.lengthUnit, 4) }),
+      el("td", { text: formatLength(c.deflectionLimit, project.options.lengthUnit, 4) }),
+      el("td", { text: c.deflectionOk ? "✅" : "❌" }),
+    ),
+  );
+  const table = el(
+    "table",
+    { class: "checks-table" },
+    el("thead", {}, el("tr", {}, ...headers.map((h) => el("th", { text: h })))),
+    el("tbody", {}, ...rows),
+  );
+  const content = el(
+    "div",
+    { class: "modal__stack" },
+    el("p", {
+      class: "modal__text",
+      text: "Indicative elastic checks only — NOT a full Eurocode design check. Results are provided with no guarantee of accuracy.",
+    }),
+    table,
+    el(
+      "div",
+      { class: "modal__actions" },
+      el("button", {
+        class: "btn btn--primary",
+        text: "Close",
+        attrs: { type: "button" },
+        on: { click: () => handle.close() },
+      }),
+    ),
+  );
+  const handle = modalHost.open({ title: "✅ Indicative Checks", content, width: "760px" });
+}
+
+
+const ribbonCallbacks: RibbonCallbacks = {
+  onTabChange: setActiveTab,
+  onNew: () => void newProject(),
+  onLoad: () => void loadProject(),
+  onSave: () => saveProject(),
+  onProjectOptions: () => void projectOptions(),
+  onToolChange: (tool) => {
+    editor.setTool(tool);
+    refreshRibbon();
+  },
+  onLibrary: () => void library(),
+  onToggleSnap: () => {
+    editor.snapEnabled = !editor.snapEnabled;
+    refreshRibbon();
+  },
+  onToggleGrid: () => {
+    editor.showGrid = !editor.showGrid;
+    editor.requestRender();
+    refreshRibbon();
+  },
+  onToggleLabels: () => {
+    editor.showLabels = !editor.showLabels;
+    editor.requestRender();
+    refreshRibbon();
+  },
+  onToggleLoads: () => {
+    editor.showLoads = !editor.showLoads;
+    editor.requestRender();
+    refreshRibbon();
+  },
+  onDelete: () => editor.deleteSelection(),
+  onUndo: () => undo(),
+  onRedo: () => redo(),
+  onRunSolver: () => void runSolver(),
+  onSolverSettings: () => void solverSettings(),
+  onDiagramMode: (mode) => {
+    editor.diagramMode = mode;
+    editor.requestRender();
+    refreshRibbon();
+  },
+  onToggleDeformed: () => {
+    editor.showDeformed = !editor.showDeformed;
+    editor.requestRender();
+    refreshRibbon();
+  },
+  onToggleReactions: () => {
+    editor.showReactions = !editor.showReactions;
+    editor.requestRender();
+    refreshRibbon();
+  },
+  onDeformationScale: (scale) => {
+    editor.deformationScale = scale;
+    editor.requestRender();
+  },
+  onZoomFit: () => editor.zoomToFit(),
+  onShowChecks: () => void showChecks(),
+};
+
+// --- init ------------------------------------------------------------------
+
+try {
+  editor = new Editor(canvas, overlayCanvas, editorHost);
+  window.__frame2d = { webgl2: true, solverVersion: window.__frame2d?.solverVersion ?? solverVersion };
+} catch (error) {
+  workerStatus.textContent = `WebGL2 unavailable: ${error instanceof Error ? error.message : String(error)}`;
+  window.__frame2d = { webgl2: false, solverVersion: null };
+  throw error;
+}
+
+for (const tabButton of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
+  tabButton.addEventListener("click", () => {
+    const tab = tabButton.dataset.tab as RibbonTab | undefined;
+    if (tab) setActiveTab(tab);
+  });
+}
+
+document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (
+    target instanceof HTMLElement &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
+  if (!(event.ctrlKey || event.metaKey)) return;
+  const key = event.key.toLowerCase();
+  if (key === "z" && !event.shiftKey) {
+    event.preventDefault();
+    undo();
+  } else if ((key === "z" && event.shiftKey) || key === "y") {
+    event.preventDefault();
+    redo();
+  }
+});
+
+document.title = "Frame2D — 2D Frame Editor";
+setActiveTab("file");
+setStatus("Ready — draw a structure in the Draw tab");
+

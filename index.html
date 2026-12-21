@@ -8,30 +8,33 @@
   <body>
     <div id="app">
       <header class="ribbon" aria-label="Frame2D ribbon">
-        <h1 class="ribbon__brand">Frame2D</h1>
-        <nav class="ribbon__tabs" role="tablist" aria-label="Ribbon tabs">
-          <button class="ribbon__tab is-active" role="tab" aria-selected="true" data-tab="file">
-            File
-          </button>
-          <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="draw">
-            Draw
-          </button>
-          <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="solver">
-            Solver
-          </button>
-          <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="results">
-            Results
-          </button>
-        </nav>
-        <div class="ribbon__meta" id="worker-status" aria-live="polite">Starting…</div>
+        <div class="ribbon__top">
+          <h1 class="ribbon__brand">Frame2D</h1>
+          <nav class="ribbon__tabs" role="tablist" aria-label="Ribbon tabs">
+            <button class="ribbon__tab is-active" role="tab" aria-selected="true" data-tab="file">
+              📁 File
+            </button>
+            <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="draw">
+              ✏️ Draw / Edit
+            </button>
+            <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="solver">
+              ▶️ Solver
+            </button>
+            <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="results">
+              📊 Results
+            </button>
+          </nav>
+          <div class="ribbon__meta" id="worker-status" aria-live="polite">Starting…</div>
+        </div>
+        <div class="ribbon__panel" id="ribbon-panel"></div>
       </header>
       <main class="viewport">
         <canvas id="viewport" aria-label="Frame2D editor canvas"></canvas>
-        <p class="disclaimer">
-          Educational tool — results are indicative only and do not replace certified structural
-          design software.
-        </p>
+        <canvas id="overlay" aria-hidden="true"></canvas>
+        <aside id="properties-panel" class="properties-panel" aria-label="Properties"></aside>
+        <div class="status-bar" id="status-bar" aria-live="polite"></div>
       </main>
+      <div id="modal-root"></div>
     </div>
     <script type="module" src="./src/ui/main.ts"></script>
   </body>

@@ -1,0 +1,47 @@
+import { describe, expect, test } from "bun:test";
+import { Camera } from "../../renderer/camera.ts";
+import { hitLoad, hitSupport } from "../hit-test.ts";
+import {
+  addNodalLoad,
+  addNode,
+  addUdl,
+  makeProject,
+  simplySupportedBeam,
+} from "../../test/fixtures.ts";
+
+function testCamera(): Camera {
+  const camera = new Camera();
+  camera.width = 800;
+  camera.height = 600;
+  camera.scale = 80;
+  return camera;
+}
+
+describe("hitSupport", () => {
+  test("detects the support symbol below a node", () => {
+    const camera = testCamera();
+    const p = simplySupportedBeam(4);
+    expect(hitSupport(p, { x: 0, y: -0.1 }, camera)?.nodeId).toBe("n1");
+    // Above the node is not the support symbol.
+    expect(hitSupport(p, { x: 0, y: 0.1 }, camera)).toBeNull();
+  });
+});
+
+describe("hitLoad", () => {
+  test("detects a member UDL rectangle and its arrows", () => {
+    const camera = testCamera();
+    const p = simplySupportedBeam(4);
+    addUdl(p, "m1", -10000); // downward -> rectangle above the member
+    expect(hitLoad(p, { x: 2, y: 0.15 }, camera)?.index).toBe(0);
+    expect(hitLoad(p, { x: 2, y: -0.5 }, camera)).toBeNull();
+  });
+
+  test("detects a nodal load arrow", () => {
+    const camera = testCamera();
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNodalLoad(p, "n1", 0, -1000);
+    expect(hitLoad(p, { x: 0, y: 0.2 }, camera)?.index).toBe(0);
+    expect(hitLoad(p, { x: 1, y: 1 }, camera)).toBeNull();
+  });
+});

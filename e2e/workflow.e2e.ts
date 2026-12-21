@@ -1,0 +1,276 @@
+import { expect, test } from "@playwright/test";
+
+test("draw → support → load → solve → results workflow", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#worker-status")).toHaveText(/Solver worker v.+ ready/, {
+    timeout: 10_000,
+  });
+  await expect(page.locator('[data-notice="privacy"]')).toContainText(/No cookies/i);
+  await expect(page.locator('[data-notice="privacy"]')).toContainText(/stays in this browser/i);
+
+  // Draw a 4 m horizontal member (compute the canvas box after the ribbon
+  // switches to the taller Draw tab so the camera is resized first).
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const halfSpan = 160; // 2 m at the default 80 px/m scale
+
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - halfSpan, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + halfSpan, cy, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+
+  // Pin at the left node, roller at the right node.
+  await page.locator('[data-tool="support"]').click();
+  await page.mouse.click(cx - halfSpan, cy);
+  await page.locator('[data-prop="default-support"]').selectOption("roller");
+  await page.mouse.click(cx + halfSpan, cy);
+
+  // Uniform load on the member (-10 kN/m = downward).
+  await page.locator('[data-tool="member-load"]').click();
+  await page.mouse.click(cx, cy);
+  const loadModal = page.locator(".modal");
+  await expect(loadModal).toBeVisible();
+  await loadModal.locator('input[type="number"]').fill("-10");
+  await loadModal.getByRole("button", { name: /Save load/ }).click();
+  await expect(loadModal).toBeHidden();
+
+  // Solve.
+  await page.locator('[data-tab="solver"]').click();
+  await page.getByRole("button", { name: /Run Solver/ }).click();
+
+  // Dismiss the "save solved copy" prompt.
+  const saveModal = page.locator(".modal");
+  await expect(saveModal).toBeVisible({ timeout: 10_000 });
+  await expect(saveModal).toContainText(/Save a copy/i);
+  await saveModal.getByRole("button", { name: "Cancel" }).click();
+  await expect(saveModal).toBeHidden();
+
+  // Results view is active and read-only.
+  await expect(page.locator("#status-bar")).toContainText("Read-only results");
+  await expect(page.locator('[data-diagram="moment"]')).toBeVisible();
+  await page.locator('[data-diagram="moment"]').click();
+  await page.locator('[data-diagram="none"]').click();
+
+  // Indicative checks dialog.
+  await page.getByRole("button", { name: /Indicative Checks/ }).click();
+  const checksModal = page.locator(".modal");
+  await expect(checksModal).toContainText(/NOT a full Eurocode design check/i);
+  await expect(checksModal.locator("table")).toBeVisible();
+  await checksModal.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(checksModal).toBeHidden();
+
+  // Editing with existing results asks for confirmation.
+  await page.locator('[data-tab="draw"]').click();
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(cx, cy);
+  await page.keyboard.press("Delete");
+  const confirmModal = page.locator(".modal");
+  await expect(confirmModal).toContainText(/Clear results/i);
+  await confirmModal.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmModal).toBeHidden();
+  await expect(page.locator("#status-bar")).toContainText("1 members");
+});
+
+test("project options and solver settings dialogs", async ({ page }) => {
+  await page.goto("/");
+
+  await page.locator('[data-tab="file"]').click();
+  await page.getByRole("button", { name: /Project Options/ }).click();
+  const optionsModal = page.locator(".modal");
+  await expect(optionsModal).toBeVisible();
+  await optionsModal.locator("select").first().selectOption("mm");
+  await optionsModal.getByRole("button", { name: "Apply" }).click();
+  await expect(optionsModal).toBeHidden();
+  await expect(page.locator("#status-bar")).toContainText("mm");
+
+  await page.locator('[data-tab="solver"]').click();
+  await page.getByRole("button", { name: /Solver Settings/ }).click();
+  const settingsModal = page.locator(".modal");
+  await expect(settingsModal).toBeVisible();
+  await expect(settingsModal.locator('input[type="number"]')).toHaveValue("9.81");
+  await settingsModal.getByRole("button", { name: "Cancel" }).click();
+  await expect(settingsModal).toBeHidden();
+});
+
+test("opening a solved project jumps straight to the read-only Results view", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('[data-tab="file"]').click();
+
+  const solvedProject = {
+    schemaVersion: 1,
+    name: "Solved demo",
+    nodes: [
+      { id: "N1", x: 0, y: 0 },
+      { id: "N2", x: 4, y: 0 },
+    ],
+    members: [
+      { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S235", sectionTypeId: "HEA200" },
+    ],
+    supports: [
+      { nodeId: "N1", kind: "pin" },
+      { nodeId: "N2", kind: "roller" },
+    ],
+    rigidGroups: [],
+    loads: [],
+    materials: [],
+    families: [],
+    sectionTypes: [],
+    results: {
+      solverVersion: "0.2.0",
+      solvedAt: "2026-01-01T00:00:00.000Z",
+      displacements: [],
+      reactions: [],
+      members: [],
+      maxDisplacement: 0,
+      warnings: [],
+    },
+  };
+
+  const fileChooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: /Load/ }).click();
+  const fileChooser = await fileChooserPromise;
+  await fileChooser.setFiles({
+    name: "solved_demo.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(solvedProject)),
+  });
+
+  await expect(page.locator("#status-bar")).toContainText("Read-only results");
+  await expect(page.locator(".ribbon__tab.is-active")).toContainText("Results");
+});
+
+test("context menu, merged Draw/Edit move tool and undo/redo", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // Draw a member.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+
+  // Right-click the member → context menu → split at midpoint.
+  await page.mouse.click(cx, cy, { button: "right" });
+  const menu = page.locator(".context-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("Delete member");
+  await menu.getByRole("menuitem", { name: /Split member here/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.locator("#status-bar")).toContainText("3 nodes · 2 members");
+
+  // Undo via keyboard shortcut restores the single member.
+  await page.keyboard.press("Control+z");
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+
+  // Right-click a node → set pin support.
+  await page.mouse.click(cx - 160, cy, { button: "right" });
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", { name: /Set pin support/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.locator("#status-bar")).toContainText("1 supports");
+
+  // Draw/Edit tab contains the Move Node tool and undo/redo buttons.
+  await expect(page.locator('[data-tool="move"]')).toBeVisible();
+  await page.locator('[data-action="undo"]').click();
+  await expect(page.locator("#status-bar")).toContainText("0 supports");
+  await page.locator('[data-action="redo"]').click();
+  await expect(page.locator("#status-bar")).toContainText("1 supports");
+  await page.locator('[data-action="undo"]').click();
+  await expect(page.locator("#status-bar")).toContainText("0 supports");
+});
+
+test("properties panel, load selection and movable support", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // Default properties badge when nothing is selected.
+  const panel = page.locator("#properties-panel");
+  await expect(panel.locator('[data-prop-badge="default"]')).toContainText(/Default/);
+  await expect(panel).toContainText(/newly drawn elements/i);
+
+  // Draw a member and select it → panel switches to selected-member mode.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy, { steps: 5 });
+  await page.mouse.up();
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(cx, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  await expect(panel.locator('[data-prop="member-section"]')).toHaveValue("HEA200");
+  await panel.locator('[data-prop="member-section"]').selectOption("HEA300");
+  await expect(panel.locator('[data-prop="member-section"]')).toHaveValue("HEA300");
+
+  // Add a uniform load, then select the load by clicking its rectangle.
+  await page.locator('[data-tool="member-load"]').click();
+  await page.mouse.click(cx, cy);
+  const loadModal = page.locator(".modal");
+  await expect(loadModal).toBeVisible();
+  await loadModal.locator('input[type="number"]').fill("-10");
+  await loadModal.getByRole("button", { name: /Save load/ }).click();
+  await expect(loadModal).toBeHidden();
+
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(cx, cy - 12); // inside the transparent UDL rectangle
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Uniform load/);
+  await expect(panel.locator('[data-prop="load-qy"]')).toHaveValue("-10");
+  await panel.locator('[data-prop="load-qy"]').fill("-20");
+  await panel.locator('[data-prop="load-qy"]').press("Enter");
+  await expect(panel.locator('[data-prop="load-qy"]')).toHaveValue("-20");
+  await panel.getByRole("button", { name: /Delete load/ }).click();
+  await expect(panel.locator('[data-prop-badge="default"]')).toBeVisible();
+
+  // Add a pin support, then drag the support symbol to the right node.
+  await page.locator('[data-tool="support"]').click();
+  await page.mouse.click(cx - 160, cy);
+  await expect(page.locator("#status-bar")).toContainText("1 supports");
+  await page.locator('[data-tool="move"]').click();
+  await page.mouse.move(cx - 160, cy + 20); // support symbol below the left node
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator("#status-bar")).toContainText("1 supports");
+
+  // Right-click right node → support is there (Remove support available).
+  const menu = page.locator(".context-menu");
+  await page.mouse.click(cx + 160, cy, { button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("Remove support");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  // Right-click left node → no support there.
+  await page.mouse.click(cx - 160, cy, { button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(menu).not.toContainText("Remove support");
+  await page.keyboard.press("Escape");
+
+  // Right-click empty space → all addable elements are listed.
+  await page.mouse.click(cx + 260, cy - 140, { button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("Draw member from here");
+  await expect(menu).toContainText("Add pin support here");
+  await expect(menu).toContainText("Add roller support here");
+  await expect(menu).toContainText("Add fixed support here");
+  await expect(menu).toContainText("Add nodal load here");
+  await expect(menu).toContainText("Add node here");
+  await page.keyboard.press("Escape");
+});

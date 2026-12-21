@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { localElementStiffness } from "../elementStiffness";
+import { localElementStiffness } from "../element-stiffness.ts";
 
 describe("localElementStiffness", () => {
   // A steel IPE-ish member in strict SI:

@@ -1,0 +1,81 @@
+import { describe, expect, test } from "bun:test";
+import { validateProject } from "../validator/validator.ts";
+import { addMember, addNode, addSupport, makeProject, simplySupportedBeam } from "../../test/fixtures.ts";
+
+describe("validateProject", () => {
+  test("accepts a valid simply supported beam", () => {
+    const report = validateProject(simplySupportedBeam(4));
+    expect(report.isValid).toBe(true);
+    expect(report.errors).toHaveLength(0);
+  });
+
+  test("flags a dangling member end as a warning", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addNode(p, "n3", 8, 0);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addSupport(p, "n1", "fixed");
+    // n3 is a free end (dangling), n2 is an interior node.
+    const report = validateProject(p);
+    expect(report.warnings.some((w) => w.code === "dangling-end" && w.nodeId === "n3")).toBe(true);
+  });
+
+  test("flags missing supports as an error", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addMember(p, "m1", "n1", "n2");
+    const report = validateProject(p);
+    expect(report.errors.some((e) => e.code === "no-supports")).toBe(true);
+    expect(report.isValid).toBe(false);
+  });
+
+  test("flags an unsupported island", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addNode(p, "n3", 0, 5);
+    addNode(p, "n4", 4, 5);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n3", "n4");
+    addSupport(p, "n1", "fixed");
+    const report = validateProject(p);
+    expect(report.errors.some((e) => e.code === "unsupported-island")).toBe(true);
+  });
+
+  test("flags missing material and section references", () => {
+    const p = simplySupportedBeam(4);
+    p.members[0]!.materialId = "missing-material";
+    p.members[0]!.sectionTypeId = "missing-section";
+    const report = validateProject(p);
+    expect(report.errors.some((e) => e.code === "member-missing-material")).toBe(true);
+    expect(report.errors.some((e) => e.code === "member-missing-section")).toBe(true);
+  });
+
+  test("flags zero-length members", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 0, 0);
+    addMember(p, "m1", "n1", "n2");
+    addSupport(p, "n1", "fixed");
+    const report = validateProject(p);
+    expect(report.errors.some((e) => e.code === "zero-length-member")).toBe(true);
+  });
+
+  test("warns about non-incident members in rigid groups", () => {
+    const p = simplySupportedBeam(4);
+    p.rigidGroups.push({ nodeId: "n1", groups: [["ghost-member"]] });
+    const report = validateProject(p);
+    expect(report.warnings.some((w) => w.code === "rigid-group-non-incident")).toBe(true);
+  });
+
+  test("flags duplicate node ids", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n1", 1, 0);
+    const report = validateProject(p);
+    expect(report.errors.some((e) => e.code === "duplicate-node")).toBe(true);
+  });
+});

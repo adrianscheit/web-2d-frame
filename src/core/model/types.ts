@@ -116,6 +116,8 @@ export interface ProjectOptions {
 export interface SolverSettings {
   /** Gravity constant for self-weight, SI: m/s² */
   g: number;
+  /** Include member self-weight (density × A × g) in the analysis */
+  includeSelfWeight: boolean;
 }
 
 export interface Project {
@@ -131,9 +133,11 @@ export interface Project {
   materials: Material[];
   families: SectionFamily[];
   sectionTypes: SectionType[];
+  /** Optional embedded solver results (present in `*_solved_*.json` files). */
+  results?: import("./results.ts").SolverResult;
 }
 
-export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81 };
+export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81, includeSelfWeight: false };
 
 export const DEFAULT_PROJECT_OPTIONS: ProjectOptions = {
   lengthUnit: "m",
