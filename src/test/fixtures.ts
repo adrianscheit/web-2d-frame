@@ -6,7 +6,10 @@ export const STEEL = "steel-S235";
 export const HEA200 = "HEA200";
 
 export function makeProject(): Project {
-  return createEmptyProject("Test");
+  const p = createEmptyProject("Test");
+  // Analytical unit tests ignore self-weight unless a test enables it explicitly.
+  p.solver.includeSelfWeight = false;
+  return p;
 }
 
 export function addNode(project: Project, id: string, x: number, y: number): void {

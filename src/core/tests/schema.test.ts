@@ -24,6 +24,7 @@ describe("schema", () => {
     const parsed = parseProject({ nodes: [], members: [] });
     expect(parsed.options.lengthUnit).toBe("m");
     expect(parsed.solver).toEqual(DEFAULT_SOLVER_SETTINGS);
+    expect(parsed.solver.includeSelfWeight).toBe(true);
     expect(parsed.name).toBe("Untitled");
   });
 

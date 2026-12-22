@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Camera } from "../../renderer/camera.ts";
-import { hitLoad, hitSupport } from "../hit-test.ts";
+import { hitLoad, hitMember, hitSupport } from "../hit-test.ts";
 import {
   addNodalLoad,
   addNode,
@@ -16,6 +16,17 @@ function testCamera(): Camera {
   camera.scale = 80;
   return camera;
 }
+
+describe("hitMember label area", () => {
+  test("detects the member label above the horizontal member", () => {
+    const camera = testCamera();
+    const p = simplySupportedBeam(4);
+    // Label is ~12 px (0.15 m) above the member midpoint at y = 0.
+    expect(hitMember(p, { x: 2, y: 0.15 }, camera)?.member.id).toBe("m1");
+    // Below the member is not the label.
+    expect(hitMember(p, { x: 2, y: -0.15 }, camera)).toBeNull();
+  });
+});
 
 describe("hitSupport", () => {
   test("detects the support symbol below a node", () => {

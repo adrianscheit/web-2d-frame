@@ -16,8 +16,9 @@ import {
   openProjectOptions,
   openProgressDialog,
   openSaveSolvedPrompt,
-  openSolverSettings,
 } from "./dialogs.ts";
+import { openExampleDialog, openWelcomeDialog } from "./welcome-dialog.ts";
+import type { ExampleProject } from "./examples.ts";
 import { openNodalLoadDialog, openMemberLoadDialog } from "./load-dialogs.ts";
 import { openMaterialsDialog, openSectionsDialog } from "./library-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
@@ -677,6 +678,9 @@ const propertiesContext: PropertiesContext = {
   onRemoveFromRigidGroup: (nodeId, groupIndex, memberId) => {
     void mutateProject((p) => editing.removeFromRigidGroup(p, nodeId, groupIndex, memberId));
   },
+  onCreateRigidGroup: (nodeId, memberIds) => {
+    void mutateProject((p) => editing.createRigidGroupFromMembers(p, nodeId, memberIds));
+  },
   onBreakRigidGroups: (nodeId) => {
     void mutateProject((p) => editing.breakRigidGroup(p, nodeId));
   },
@@ -705,9 +709,30 @@ async function newProject(): Promise<void> {
   document.title = "Frame2D — 2D Frame Editor";
   editor.setSelection(null, null);
   editor.diagramMode = "none";
-  setActiveTab("file");
+  setActiveTab("draw");
   zoomToFitAfterLayout();
   setStatus("New project created");
+}
+
+/**
+ * Activate a project loaded from a file or an example. Projects with embedded
+ * results open in the Solver / Results tab; editable projects open in Draw/Edit.
+ */
+function applyLoadedProject(loaded: Project, message: string): void {
+  project = loaded;
+  history.clear();
+  dirty = false;
+  document.title = `Frame2D — ${project.name}`;
+  editor.setSelection(null, null);
+  editor.diagramMode = "none";
+  if (project.results) {
+    editor.deformationScale = computeDeformationScale(project, project.results);
+    setActiveTab("results");
+  } else {
+    setActiveTab("draw");
+  }
+  zoomToFitAfterLayout();
+  setStatus(message);
 }
 
 async function loadProject(): Promise<void> {
@@ -715,26 +740,29 @@ async function loadProject(): Promise<void> {
   if (!file) return;
   try {
     const parsed = parseProjectJson(file.text);
-    project = parsed;
-    history.clear();
-    dirty = false;
-    document.title = `Frame2D — ${project.name}`;
-    editor.setSelection(null, null);
-    editor.diagramMode = "none";
-    if (project.results) {
-      editor.deformationScale = computeDeformationScale(project, project.results);
-      setActiveTab("results");
-    } else {
-      setActiveTab("draw");
-    }
-    zoomToFitAfterLayout();
-    setStatus(`Loaded ${file.name}`);
+    applyLoadedProject(parsed, `Loaded ${file.name}`);
   } catch (error) {
     await alertDialog(
       modalHost,
       "Load failed",
       error instanceof Error ? error.message : String(error),
     );
+  }
+}
+
+function loadExample(example: ExampleProject): void {
+  applyLoadedProject(example.create(), `Loaded example: ${example.name}`);
+}
+
+async function showWelcome(): Promise<void> {
+  const action = await openWelcomeDialog(modalHost);
+  if (action === "new") {
+    await newProject();
+  } else if (action === "open") {
+    await loadProject();
+  } else if (action === "example") {
+    const example = await openExampleDialog(modalHost);
+    if (example) loadExample(example);
   }
 }
 
@@ -749,19 +777,11 @@ function saveProject(): void {
 async function projectOptions(): Promise<void> {
   const before = structuredClone(project);
   const changed = await openProjectOptions(modalHost, project);
-  if (changed) {
-    history.push(before);
-    markDirty();
-    refresh();
-  }
-}
-
-async function solverSettings(): Promise<void> {
-  const before = structuredClone(project);
-  const previous = { ...project.solver };
-  const changed = await openSolverSettings(modalHost, project);
   if (!changed) return;
-  if (project.results) {
+  const solverChanged =
+    before.solver.g !== project.solver.g ||
+    before.solver.includeSelfWeight !== project.solver.includeSelfWeight;
+  if (solverChanged && project.results) {
     const ok = await confirmDialog(
       modalHost,
       "Clear results?",
@@ -770,7 +790,7 @@ async function solverSettings(): Promise<void> {
       "Cancel",
     );
     if (!ok) {
-      project.solver = previous;
+      project = before;
       refresh();
       return;
     }
@@ -957,7 +977,6 @@ const ribbonCallbacks: RibbonCallbacks = {
   onUndo: () => undo(),
   onRedo: () => redo(),
   onRunSolver: () => void runSolver(),
-  onSolverSettings: () => void solverSettings(),
   onDiagramMode: (mode) => {
     editor.diagramMode = mode;
     editor.requestRender();
@@ -1025,4 +1044,5 @@ document.addEventListener("keydown", (event) => {
 document.title = "Frame2D — 2D Frame Editor";
 setActiveTab("file");
 setStatus("Ready — draw a structure in the Draw tab");
+void showWelcome();
 

@@ -90,8 +90,12 @@ export function textInput(value: string, attrs: Record<string, string> = {}): HT
   return input;
 }
 
-export function checkbox(labelText: string, checked: boolean): { label: HTMLLabelElement; input: HTMLInputElement } {
-  const input = el("input", { attrs: { type: "checkbox" } });
+export function checkbox(
+  labelText: string,
+  checked: boolean,
+  attrs: Record<string, string> = {},
+): { label: HTMLLabelElement; input: HTMLInputElement } {
+  const input = el("input", { attrs: { type: "checkbox", ...attrs } });
   input.checked = checked;
   const label = el("label", { class: "checkbox" }, input, el("span", { text: labelText }));
   return { label, input };

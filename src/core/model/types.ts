@@ -141,7 +141,7 @@ export interface Project {
   results?: import("./results.ts").SolverResult;
 }
 
-export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81, includeSelfWeight: false };
+export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81, includeSelfWeight: true };
 
 export const DEFAULT_PROJECT_OPTIONS: ProjectOptions = {
   lengthUnit: "m",

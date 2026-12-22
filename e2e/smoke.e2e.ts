@@ -4,6 +4,17 @@ test("app shell loads, WebGL2 initializes and the solver worker responds", async
   await page.goto("/");
 
   await expect(page).toHaveTitle(/Frame2D/);
+
+  // The welcome dialog opens on startup with New, Open and Load example.
+  const welcome = page.locator(".modal");
+  await expect(welcome).toBeVisible();
+  await expect(welcome).toContainText("Welcome to Frame2D");
+  await expect(welcome.locator('[data-action="welcome-new"]')).toBeVisible();
+  await expect(welcome.locator('[data-action="welcome-open"]')).toBeVisible();
+  await expect(welcome.locator('[data-action="welcome-example"]')).toBeVisible();
+  await welcome.getByRole("button", { name: "Close dialog" }).click();
+  await expect(welcome).toBeHidden();
+
   await expect(page.getByRole("heading", { name: /Frame2D/i })).toBeVisible();
   await expect(page.locator("#viewport")).toBeVisible();
 

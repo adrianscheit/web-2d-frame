@@ -471,6 +471,35 @@ export function connectAllRigidGroups(project: Project, nodeId: string): void {
   normalizeGroups(project, nodeId, [incident]);
 }
 
+/**
+ * Create one rigid group from the given currently non-rigid member ends at a
+ * node. Members already in a rigid group are left untouched, so every member
+ * end belongs to at most one rigid group at a node.
+ */
+export function createRigidGroupFromMembers(
+  project: Project,
+  nodeId: string,
+  memberIds: string[],
+): void {
+  const incident = new Set(incidentMembers(project, nodeId).map((m) => m.id));
+  const groups = resolvedGroups(project, nodeId);
+  const rigidIds = new Set<string>();
+  const kept: string[][] = [];
+  for (const group of groups) {
+    if (group.length < 2) continue;
+    const filtered = [...new Set(group)].filter((id) => incident.has(id));
+    if (filtered.length < 2) continue;
+    kept.push(filtered);
+    for (const id of filtered) rigidIds.add(id);
+  }
+  const candidates = Array.from(new Set(memberIds)).filter(
+    (id) => incident.has(id) && !rigidIds.has(id),
+  );
+  if (candidates.length < 2) return;
+  kept.push(candidates);
+  normalizeGroups(project, nodeId, kept);
+}
+
 /** Replace the rigid grouping at a node (used by the detailed config dialog). */
 export function setRigidGroups(project: Project, nodeId: string, groups: string[][]): void {
   normalizeGroups(project, nodeId, groups);
@@ -629,6 +658,9 @@ export function mergeNodes(project: Project, keepId: string, removeId: string): 
       project.rigidGroups.push({ nodeId: keepId, groups: removeRigid.groups.map((group) => [...group]) });
     }
   }
+  // Re-normalize so a member end never appears in more than one rigid group.
+  const mergedRigid = project.rigidGroups.find((rg) => rg.nodeId === keepId);
+  if (mergedRigid) normalizeGroups(project, keepId, mergedRigid.groups);
 
   project.nodes = project.nodes.filter((n) => n.id !== removeId);
 }

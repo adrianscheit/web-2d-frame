@@ -4,10 +4,12 @@
  * member (which owns its load model). No technical ids are shown.
  */
 import type {
+  Material,
   Member,
   MemberLoadDistribution,
   Node,
   Project,
+  SectionType,
   SupportKind,
 } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
@@ -58,6 +60,7 @@ export interface PropertiesContext {
   onMemberAngleAtNode(nodeId: string, memberId: string, angleDeg: number): void;
   onAddToRigidGroup(nodeId: string, groupIndex: number, memberId: string): void;
   onRemoveFromRigidGroup(nodeId: string, groupIndex: number, memberId: string): void;
+  onCreateRigidGroup(nodeId: string, memberIds: string[]): void;
   onBreakRigidGroups(nodeId: string): void;
   onConnectAllRigid(nodeId: string): void;
 }
@@ -213,6 +216,78 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
 }
 
 
+interface MemberAtNodeInfo {
+  description: string;
+  angle: number;
+}
+
+function describeMemberAtNode(
+  project: Project,
+  node: Node,
+  member: Member,
+  materials: Map<string, Material>,
+  sections: Map<string, SectionType>,
+): MemberAtNodeInfo | null {
+  const otherId = member.nodeI === node.id ? member.nodeJ : member.nodeI;
+  const other = project.nodes.find((n) => n.id === otherId);
+  if (!other) return null;
+  const angle = (Math.atan2(other.y - node.y, other.x - node.x) * 180) / Math.PI;
+  const length = Math.hypot(other.x - node.x, other.y - node.y);
+  const material = materials.get(member.materialId)?.name ?? "Unknown material";
+  const section = sections.get(member.sectionTypeId)?.name ?? "Unknown section";
+  return {
+    description: `${material} · ${section} · ${formatLength(length, project.options.lengthUnit, 2)}`,
+    angle,
+  };
+}
+
+function renderConnectedMembersSection(
+  container: HTMLElement,
+  ctx: PropertiesContext,
+  node: Node,
+): void {
+  const project = ctx.project;
+  const incident = incidentMembers(project, node.id);
+  const materials = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
+  const sections = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
+
+  container.append(el("h3", { class: "props-section-title", text: "Connected members" }));
+  if (incident.length === 0) {
+    container.append(
+      el("p", { class: "props-note", text: "No connected members at this node." }),
+    );
+    return;
+  }
+  container.append(
+    el("p", {
+      class: "props-note",
+      text: "Change an angle to move (rotate) the member around this node.",
+    }),
+  );
+  const list = el("div", { class: "props-member-list" });
+  for (const member of incident) {
+    const info = describeMemberAtNode(project, node, member, materials, sections);
+    if (!info) continue;
+    const angleText = info.angle.toFixed(2);
+    const angleInput = numberInput(Number(angleText), {
+      "data-prop": "connected-member-angle",
+    });
+    angleInput.addEventListener("change", () => {
+      const value = Number(angleInput.value);
+      if (Number.isFinite(value)) ctx.onMemberAngleAtNode(node.id, member.id, value);
+    });
+    const row = el(
+      "div",
+      { class: "props-member-row", attrs: { "data-connected-member": member.id } },
+      el("span", { class: "props-label", text: info.description }),
+      el("span", { class: "props-label", text: "∠ (°)" }),
+      angleInput,
+    );
+    list.append(row);
+  }
+  container.append(list);
+}
+
 function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext, node: Node): void {
   const project = ctx.project;
   const rawGroups = resolvedGroups(project, node.id);
@@ -244,19 +319,8 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
   }
   const materials = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
   const sections = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
-  const describe = (member: Member): { description: string; angle: number } | null => {
-    const otherId = member.nodeI === node.id ? member.nodeJ : member.nodeI;
-    const other = project.nodes.find((n) => n.id === otherId);
-    if (!other) return null;
-    const angle = (Math.atan2(other.y - node.y, other.x - node.x) * 180) / Math.PI;
-    const length = Math.hypot(other.x - node.x, other.y - node.y);
-    const material = materials.get(member.materialId)?.name ?? "Unknown material";
-    const section = sections.get(member.sectionTypeId)?.name ?? "Unknown section";
-    return {
-      description: `${material} · ${section} · ${formatLength(length, project.options.lengthUnit, 2)}`,
-      angle,
-    };
-  };
+  const describe = (member: Member): MemberAtNodeInfo | null =>
+    describeMemberAtNode(project, node, member, materials, sections);
 
   for (let displayIndex = 0; displayIndex < groups.length; displayIndex++) {
     const { group, rawIndex } = groups[displayIndex]!;
@@ -277,13 +341,6 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
       if (!member) continue;
       const info = describe(member);
       if (!info) continue;
-      const angleInput = numberInput(Number(info.angle.toFixed(2)), {
-        "data-prop": "rigid-group-angle",
-      });
-      angleInput.addEventListener("change", () => {
-        const value = Number(angleInput.value);
-        if (Number.isFinite(value)) ctx.onMemberAngleAtNode(node.id, member.id, value);
-      });
       const row = el(
         "div",
         {
@@ -292,7 +349,12 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
         },
         el("span", { class: "props-label", text: info.description }),
         el("span", { class: "props-label", text: "∠ (°)" }),
-        angleInput,
+        // Angles inside a rigid group are display-only: members rotate together.
+        el("span", {
+          class: "props-value",
+          text: info.angle.toFixed(2),
+          attrs: { "data-prop": "rigid-group-angle" },
+        }),
       );
       if (group.length > 1) {
         row.append(
@@ -334,11 +396,30 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
     container.append(item);
   }
 
-  const incidentCount = incidentMembers(project, node.id).length;
+  const incident = incidentMembers(project, node.id);
+  const incidentCount = incident.length;
+  const rigidMemberIds = new Set<string>();
+  for (const { group } of groups) {
+    for (const id of group) rigidMemberIds.add(id);
+  }
+  const nonRigidIds = incident.map((m) => m.id).filter((id) => !rigidMemberIds.has(id));
   const hasRigidGroup = groups.length > 0;
   const allConnected = groups.length === 1 && groups[0]!.group.length === incidentCount;
   if (hasRigidGroup || incidentCount >= 2) {
     const actions = el("div", { class: "props-actions" });
+    if (nonRigidIds.length >= 2) {
+      actions.append(
+        button(
+          "🔗 Create rigid group",
+          () => ctx.onCreateRigidGroup(node.id, nonRigidIds),
+          {
+            class: "btn btn--small",
+            title: "Group the currently non-rigid members at this node into a rigid group.",
+            attrs: { "data-action": "rigid-create-group" },
+          },
+        ),
+      );
+    }
     if (hasRigidGroup) {
       actions.append(
         button("🔓 Break all groups", () => ctx.onBreakRigidGroups(node.id), {
@@ -347,7 +428,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
         }),
       );
     }
-    if (incidentCount >= 2 && !allConnected) {
+    if (hasRigidGroup && incidentCount >= 2 && !allConnected) {
       actions.append(
         button("🔗 Connect all", () => ctx.onConnectAllRigid(node.id), {
           class: "btn btn--small",
@@ -414,6 +495,9 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
     field(`X (${lengthUnitLabel(unit)})`, xInput),
     field(`Y (${lengthUnitLabel(unit)})`, yInput),
     field("Support", supportKind),
+  );
+  renderConnectedMembersSection(container, ctx, node);
+  container.append(
     el("h3", { class: "props-section-title", text: "Nodal load" }),
     field(`Force (${forceUnitLabel(forceUnit)})`, magInput),
     field("Angle (°)", angleInput),

@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "bun --hot scripts/dev.ts",
     "build": "bun run scripts/build.ts",
-    "serve": "bun run scripts/serve.ts",
+    "serve": "bun run build && bun run scripts/serve.ts",
     "start": "bun run serve",
     "typecheck": "tsc --noEmit",
     "test": "bun test",

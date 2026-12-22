@@ -1,7 +1,6 @@
 /**
  * Interactive WebGL2 canvas editor: pan/zoom, adaptive grid snapping, drawing
- * members (with mid-span splitting), supports, loads, node dragging and rigid
- * connection group drag interactions.
+ * members (with mid-span splitting), supports, loads and node dragging.
  */
 import type { Project, SupportKind } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
@@ -31,8 +30,6 @@ export type Tool =
   | "support"
   | "nodal-load"
   | "member-load"
-  | "rigid-add"
-  | "rigid-remove"
   | "delete";
 
 export interface RigidGroupSelection {
@@ -116,11 +113,6 @@ export class Editor {
     original: { x: number; y: number };
     moved: boolean;
     startScreen: { x: number; y: number };
-  } | null = null;
-  private rigidDrag: {
-    memberId: string;
-    mode: "rigid-add" | "rigid-remove";
-    targetMemberId: string | null;
   } | null = null;
   private spaceDown = false;
   private readonly resizeObserver: ResizeObserver;
@@ -451,25 +443,6 @@ export class Editor {
       else this.host.onStatus("Click a member to add or edit its load model.");
       return;
     }
-
-    if (this.tool === "rigid-add" || this.tool === "rigid-remove") {
-      const member = hitMember(project, world, this.camera, 10);
-      if (!member) {
-        this.host.onStatus("Click and drag a member onto another member with a common vertex.");
-        return;
-      }
-      this.rigidDrag = {
-        memberId: member.member.id,
-        mode: this.tool,
-        targetMemberId: null,
-      };
-      this.canvas.setPointerCapture(event.pointerId);
-      this.host.onStatus(
-        this.tool === "rigid-add"
-          ? "Dragging member — drop it onto another member sharing a vertex to connect them rigidly."
-          : "Dragging member — drop it onto another member sharing a vertex to disconnect them (hinge).",
-      );
-    }
   };
 
 
@@ -546,17 +519,6 @@ export class Editor {
         angleDeg,
         nearestDistance: nearestNodeDistance(project, end),
       };
-      this.requestRender();
-      return;
-    }
-
-    if (this.rigidDrag) {
-      const hit = hitMember(project, world, this.camera, 10);
-      const targetMemberId =
-        hit && hit.member.id !== this.rigidDrag.memberId ? hit.member.id : null;
-      this.rigidDrag.targetMemberId = targetMemberId;
-      this.hoveredMemberId = targetMemberId;
-      this.canvas.style.cursor = targetMemberId ? "pointer" : "crosshair";
       this.requestRender();
       return;
     }
@@ -647,7 +609,8 @@ export class Editor {
       const start = this.drawStart;
       this.drawStart = null;
       this.liveDraw = null;
-      const end = this.snapPoint(this.worldPoint(event));
+      const world = this.worldPoint(event);
+      const end = this.snapPoint(world);
       if (editing.distance(start, end) > this.tolerance(6)) {
         const materialId = this.host.getMaterialId();
         const sectionTypeId = this.host.getSectionTypeId();
@@ -655,57 +618,14 @@ export class Editor {
         this.host.mutate((p) => {
           editing.addMemberBetween(p, start, end, materialId, sectionTypeId, tolerance);
         });
+      } else {
+        // A simple click (no drag) cancels the Member tool and behaves like Select.
+        this.setTool("select");
+        const target = this.hitModelTarget(this.host.getProject(), world);
+        this.setSelection(target.nodeId, target.memberId);
       }
       this.requestRender();
       return;
-    }
-    if (this.rigidDrag) {
-      const drag = this.rigidDrag;
-      this.rigidDrag = null;
-      this.hoveredMemberId = null;
-      const project = this.host.getProject();
-      const source = project.members.find((m) => m.id === drag.memberId);
-      const target = drag.targetMemberId
-        ? project.members.find((m) => m.id === drag.targetMemberId)
-        : undefined;
-      if (!source || !target) {
-        this.host.onStatus("Rigid group operation cancelled — drop onto another member sharing a vertex.");
-        this.requestRender();
-        return;
-      }
-      const sharedNodeId =
-        [source.nodeI, source.nodeJ].find((id) => id === target.nodeI || id === target.nodeJ) ?? null;
-      if (!sharedNodeId) {
-        this.host.onStatus(
-          "❌ Error: both members must share a common vertex to modify a rigid group.",
-        );
-        this.requestRender();
-        return;
-      }
-      const sourceId = source.id;
-      const targetId = target.id;
-      const targetGroupIndex = editing
-        .resolvedGroups(project, sharedNodeId)
-        .findIndex((group) => group.includes(targetId));
-      if (targetGroupIndex < 0) {
-        this.host.onStatus("Rigid group operation cancelled — target member group not found.");
-        this.requestRender();
-        return;
-      }
-      if (drag.mode === "rigid-add") {
-        // Add only the dragged member to the group the target member belongs to.
-        this.host.mutate((p) =>
-          editing.addToRigidGroup(p, sharedNodeId, targetGroupIndex, sourceId),
-        );
-        this.host.onStatus("✅ Dragged member added to the target rigid group.");
-      } else {
-        // Remove only the dragged member from the group it was dropped into.
-        this.host.mutate((p) =>
-          editing.removeFromRigidGroup(p, sharedNodeId, targetGroupIndex, sourceId),
-        );
-        this.host.onStatus("✅ Dragged member removed from the target rigid group.");
-      }
-      this.requestRender();
     }
   };
 
@@ -785,7 +705,6 @@ export class Editor {
       else {
         this.drawStart = null;
         this.liveDraw = null;
-        this.rigidDrag = null;
       }
       this.setSelection(null, null);
       this.host.onStatus(defaultTool === "pan" ? "Pan tool" : "Select tool");
@@ -826,7 +745,6 @@ export class Editor {
     this.tool = tool;
     this.drawStart = null;
     this.liveDraw = null;
-    this.rigidDrag = null;
     this.canvas.style.cursor = tool === "pan" ? "grab" : "default";
     this.host.onToolChanged(tool);
     this.requestRender();

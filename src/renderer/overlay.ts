@@ -33,7 +33,15 @@ export class TextOverlay {
       ctx.fillStyle = label.color;
       ctx.textAlign = label.align ?? "center";
       ctx.textBaseline = label.baseline ?? "middle";
-      ctx.fillText(label.text, screen.x, screen.y);
+      if (label.rotation) {
+        ctx.save();
+        ctx.translate(screen.x, screen.y);
+        ctx.rotate(label.rotation);
+        ctx.fillText(label.text, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.fillText(label.text, screen.x, screen.y);
+      }
     }
   }
 }

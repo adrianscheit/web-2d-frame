@@ -41,7 +41,6 @@ export interface RibbonCallbacks {
   onUndo(): void;
   onRedo(): void;
   onRunSolver(): void;
-  onSolverSettings(): void;
   onDiagramMode(mode: DiagramMode): void;
   onToggleDeformed(): void;
   onToggleReactions(): void;
@@ -93,14 +92,6 @@ export function renderRibbon(
 ): void {
   container.replaceChildren();
   if (state.activeTab === "file") {
-    const notice = el(
-      "div",
-      { class: "ribbon-notice", attrs: { "data-notice": "privacy" } },
-      el("strong", { text: "🔒 Privacy & disclaimer" }),
-      el("span", {
-        text: " No cookies, no analytics, and no user data is sent or saved anywhere — your project stays in this browser only. ⚠️ Educational tool: results are indicative only, provided with no guarantee of accuracy.",
-      }),
-    );
     container.append(
       group(
         "Project",
@@ -132,7 +123,6 @@ export function renderRibbon(
           title: "Open the section library to view or add section types.",
         }),
       ),
-      notice,
     );
     return;
   }
@@ -256,28 +246,6 @@ export function renderRibbon(
           "Add or edit a member load model (magnitude, angle, distribution). If a member is selected, the dialog opens immediately.",
         ),
       ),
-      group(
-        "Rigid Groups",
-        toolButton(
-          "➕ Add to rigid group",
-          "rigid-add",
-          state,
-          callbacks,
-          "Drag a member onto a member at a shared vertex to add only the dragged member to that member's rigid group.",
-        ),
-        toolButton(
-          "➖ Remove from rigid group",
-          "rigid-remove",
-          state,
-          callbacks,
-          "Drag a member onto a member at a shared vertex to remove only the dragged member from that member's rigid group.",
-        ),
-        el("span", {
-          class: "ribbon-note",
-          title: "Select a vertex to edit all of its rigid groups and angles in the Properties panel.",
-          text: "Select a vertex to edit its groups.",
-        }),
-      ),
       group("History", undoButton, redoButton),
       group(
         "Edit",
@@ -317,10 +285,6 @@ export function renderRibbon(
       button("▶️ Run Solver", callbacks.onRunSolver, {
         class: "btn btn--ribbon btn--primary",
         title: "Run the static analysis in a background worker and show the results.",
-      }),
-      button("⚙️ Solver Settings", callbacks.onSolverSettings, {
-        class: "btn btn--ribbon",
-        title: "Configure gravity constant and self-weight inclusion.",
       }),
     ),
     group(

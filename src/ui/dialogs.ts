@@ -1,42 +1,46 @@
-/** Standard application dialogs (project options, solver settings, progress). */
+/** Standard application dialogs (project options, progress). */
 import type { Project, SolverSettings } from "../core/model/types.ts";
 import { checkbox, el, field, modalActions, numberInput, select, textInput } from "./dom.ts";
 import { alertDialog, confirmDialog, type ModalHost } from "./modal.ts";
 
-/** Project Options: display units (presentation only). */
+/** Project Options: display units (presentation only) and solver settings. */
 export function openProjectOptions(host: ModalHost, project: Project): Promise<boolean> {
   return new Promise((resolve) => {
     let result = false;
-    const lengthSelect = select(
+    const lengthSelect = select<Project["options"]["lengthUnit"]>(
       [
         { value: "m", label: "m" },
         { value: "mm", label: "mm" },
         { value: "in", label: "in" },
       ],
       project.options.lengthUnit,
-      (value) => {
-        project.options.lengthUnit = value;
-      },
+      () => {},
     );
-    const forceSelect = select(
+    const forceSelect = select<Project["options"]["forceUnit"]>(
       [
         { value: "N", label: "N" },
         { value: "kN", label: "kN" },
       ],
       project.options.forceUnit,
-      (value) => {
-        project.options.forceUnit = value;
-      },
+      () => {},
     );
-    const stressSelect = select(
+    const stressSelect = select<Project["options"]["stressUnit"]>(
       [
         { value: "Pa", label: "Pa" },
         { value: "MPa", label: "MPa" },
       ],
       project.options.stressUnit,
-      (value) => {
-        project.options.stressUnit = value;
-      },
+      () => {},
+    );
+    const gInput = numberInput(project.solver.g, {
+      min: "0.001",
+      step: "0.01",
+      "data-prop": "solver-g",
+    });
+    const selfWeight = checkbox(
+      "Include member self-weight (density × A × g)",
+      project.solver.includeSelfWeight,
+      { "data-prop": "solver-self-weight" },
     );
     const content = el(
       "div",
@@ -45,27 +49,7 @@ export function openProjectOptions(host: ModalHost, project: Project): Promise<b
       field("Length", lengthSelect),
       field("Force", forceSelect),
       field("Stress", stressSelect),
-      modalActions(
-        () => {
-          result = true;
-          handle.close();
-        },
-        () => handle.close(),
-      ),
-    );
-    const handle = host.open({ title: "⚙️ Project Options", content, onClose: () => resolve(result) });
-  });
-}
-
-/** Solver Settings: gravity constant g and self-weight toggle. */
-export function openSolverSettings(host: ModalHost, project: Project): Promise<boolean> {
-  return new Promise((resolve) => {
-    let result = false;
-    const gInput = numberInput(project.solver.g, { min: "0.001", step: "0.01" });
-    const selfWeight = checkbox("Include member self-weight (density × A × g)", project.solver.includeSelfWeight);
-    const content = el(
-      "div",
-      { class: "modal__stack" },
+      el("h3", { class: "props-section-title", text: "Solver settings" }),
       el("p", { class: "modal__text", text: "Simulation parameters. Changing these clears existing results." }),
       field("Gravity constant g (m/s²)", gInput),
       selfWeight.label,
@@ -76,6 +60,11 @@ export function openSolverSettings(host: ModalHost, project: Project): Promise<b
             void alertDialog(host, "Invalid input", "Gravity constant g must be a positive number.");
             return;
           }
+          project.options = {
+            lengthUnit: lengthSelect.value as Project["options"]["lengthUnit"],
+            forceUnit: forceSelect.value as Project["options"]["forceUnit"],
+            stressUnit: stressSelect.value as Project["options"]["stressUnit"],
+          };
           const next: SolverSettings = { g, includeSelfWeight: selfWeight.input.checked };
           project.solver = next;
           result = true;
@@ -84,7 +73,7 @@ export function openSolverSettings(host: ModalHost, project: Project): Promise<b
         () => handle.close(),
       ),
     );
-    const handle = host.open({ title: "⚙️ Solver Settings", content, onClose: () => resolve(result) });
+    const handle = host.open({ title: "⚙️ Project Options", content, onClose: () => resolve(result) });
   });
 }
 

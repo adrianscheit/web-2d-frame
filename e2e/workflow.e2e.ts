@@ -1,12 +1,76 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+/** Dismiss the startup welcome dialog with its close button. */
+async function dismissWelcome(page: Page): Promise<void> {
+  const welcome = page.locator(".modal");
+  await expect(welcome).toBeVisible();
+  await welcome.getByRole("button", { name: "Close dialog" }).click();
+  await expect(welcome).toBeHidden();
+}
+
+test("welcome dialog: New selects Draw/Edit", async ({ page }) => {
+  await page.goto("/");
+  const welcome = page.locator(".modal");
+  await expect(welcome).toContainText("Welcome to Frame2D");
+  await expect(welcome).toContainText(/No cookies/i);
+  await expect(welcome).toContainText(/stays in this browser/i);
+  await welcome.locator('[data-action="welcome-new"]').click();
+  await expect(welcome).toBeHidden();
+  await expect(page.locator(".ribbon__tab.is-active")).toContainText("Draw / Edit");
+  await expect(page.locator("#status-bar")).toContainText("New project created");
+});
+
+test("welcome dialog: Load example opens the model in Draw/Edit", async ({ page }) => {
+  await page.goto("/");
+  const welcome = page.locator(".modal");
+  await welcome.locator('[data-action="welcome-example"]').click();
+  const exampleModal = page.locator(".modal");
+  await expect(exampleModal).toContainText("Load Example");
+  await exampleModal.locator('[data-action="example-simply-supported-beam"]').click();
+  await expect(exampleModal).toBeHidden();
+  await expect(page.locator(".ribbon__tab.is-active")).toContainText("Draw / Edit");
+  await expect(page.locator("#status-bar")).toContainText("Loaded example: Simply supported beam");
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+});
+
+test("welcome dialog: Open file without results selects Draw/Edit", async ({ page }) => {
+  await page.goto("/");
+  const welcome = page.locator(".modal");
+  const fileChooserPromise = page.waitForEvent("filechooser");
+  await welcome.locator('[data-action="welcome-open"]').click();
+  const fileChooser = await fileChooserPromise;
+  await fileChooser.setFiles({
+    name: "beam.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        schemaVersion: 1,
+        name: "Unsolved beam",
+        nodes: [
+          { id: "N1", x: 0, y: 0 },
+          { id: "N2", x: 4, y: 0 },
+        ],
+        members: [
+          { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S235", sectionTypeId: "HEA200" },
+        ],
+        supports: [
+          { nodeId: "N1", kind: "pin" },
+          { nodeId: "N2", kind: "roller" },
+        ],
+      }),
+    ),
+  });
+  await expect(page.locator(".modal")).toBeHidden();
+  await expect(page.locator(".ribbon__tab.is-active")).toContainText("Draw / Edit");
+  await expect(page.locator("#status-bar")).toContainText("Loaded beam.json");
+});
 
 test("draw → support → load → solve → results workflow", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
   await expect(page.locator("#worker-status")).toHaveText(/Solver worker v.+ ready/, {
     timeout: 10_000,
   });
-  await expect(page.locator('[data-notice="privacy"]')).toContainText(/No cookies/i);
-  await expect(page.locator('[data-notice="privacy"]')).toContainText(/stays in this browser/i);
 
   // Draw a 4 m horizontal member (compute the canvas box after the ribbon
   // switches to the taller Draw tab so the camera is resized first).
@@ -87,29 +151,30 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await expect(page.locator("#status-bar")).toContainText("1 members");
 });
 
-test("project options and solver settings dialogs", async ({ page }) => {
+test("project options merge display units and solver settings", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
 
   await page.locator('[data-tab="file"]').click();
   await page.getByRole("button", { name: /Project Options/ }).click();
   const optionsModal = page.locator(".modal");
   await expect(optionsModal).toBeVisible();
+  // Solver settings live in Project Options; self-weight is enabled by default.
+  await expect(optionsModal.locator('[data-prop="solver-g"]')).toHaveValue("9.81");
+  await expect(optionsModal.locator('[data-prop="solver-self-weight"]')).toBeChecked();
   await optionsModal.locator("select").first().selectOption("mm");
   await optionsModal.getByRole("button", { name: "Apply" }).click();
   await expect(optionsModal).toBeHidden();
   await expect(page.locator("#status-bar")).toContainText("mm");
 
+  // Solver Settings were removed from the Solver/Results tab.
   await page.locator('[data-tab="results"]').click();
-  await page.getByRole("button", { name: /Solver Settings/ }).click();
-  const settingsModal = page.locator(".modal");
-  await expect(settingsModal).toBeVisible();
-  await expect(settingsModal.locator('input[type="number"]')).toHaveValue("9.81");
-  await settingsModal.getByRole("button", { name: "Cancel" }).click();
-  await expect(settingsModal).toBeHidden();
+  await expect(page.getByRole("button", { name: /Solver Settings/ })).toHaveCount(0);
 });
 
 test("opening a solved project jumps straight to the read-only Results view", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
   await page.locator('[data-tab="file"]').click();
 
   const solvedProject = {
@@ -156,6 +221,7 @@ test("opening a solved project jumps straight to the read-only Results view", as
 
 test("context menu, Draw/Edit selection and undo/redo", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const box = await page.locator("#viewport").boundingBox();
@@ -204,6 +270,7 @@ test("context menu, Draw/Edit selection and undo/redo", async ({ page }) => {
 
 test("ribbon groups, File library, tooltips and Esc returns to Select", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
   const ribbon = page.locator("#ribbon-panel");
 
   // Materials and Sections libraries live in the File tab.
@@ -224,7 +291,10 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(ribbon.locator('[data-prop="ribbon-default-section"]')).toBeVisible();
   await expect(ribbon).toContainText("Support");
   await expect(ribbon).toContainText("Loads");
-  await expect(ribbon).toContainText("Rigid Groups");
+  // Rigid groups are managed in the Properties panel, not the ribbon.
+  await expect(ribbon).not.toContainText("Rigid Groups");
+  await expect(ribbon.locator('[data-tool="rigid-add"]')).toHaveCount(0);
+  await expect(ribbon.locator('[data-tool="rigid-remove"]')).toHaveCount(0);
   await expect(ribbon).not.toContainText("Family");
   await expect(ribbon.locator('[data-tool="move"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-toggle="grid"]')).toHaveCount(0);
@@ -254,6 +324,7 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
 
 test("member label selection, node drag, support editing and rigid group properties", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const box = await page.locator("#viewport").boundingBox();
@@ -274,9 +345,9 @@ test("member label selection, node drag, support editing and rigid group propert
   await expect(page.locator("#status-bar")).toContainText("3 nodes · 2 members");
 
   const panel = page.locator("#properties-panel");
-  // Member material/section label below the midpoint selects the member.
+  // Member material/section label above the midpoint selects the member.
   await page.locator('[data-tool="select"]').click();
-  await page.mouse.click(cx, cy + 12);
+  await page.mouse.click(cx, cy - 12);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
   await expect(panel).not.toContainText(/\bM1\b|\bN1\b/);
 
@@ -296,7 +367,9 @@ test("member label selection, node drag, support editing and rigid group propert
   // Removing one member breaks the group: a rigid group needs at least 2 members.
   await panel.locator('[data-action="rigid-remove-member"]').first().click();
   await expect(panel.locator('[data-rigid-group]')).toHaveCount(0);
-  await panel.locator('[data-action="rigid-connect-all"]').click();
+  // With 2 non-rigid members, the Create rigid group button appears.
+  await expect(panel.locator('[data-action="rigid-create-group"]')).toBeVisible();
+  await panel.locator('[data-action="rigid-create-group"]').click();
   await expect(panel.locator('[data-rigid-group]')).toHaveCount(1);
 
   // Nodes move by default in Select.
@@ -321,8 +394,9 @@ test("member label selection, node drag, support editing and rigid group propert
   await expect(panel.locator('[data-prop="support-kind"]')).toHaveValue("fixed");
 });
 
-test("rigid group drag add/remove and no-common-vertex error", async ({ page }) => {
+test("node properties list connected members with editable angles; rigid group angles are display-only", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const box = await page.locator("#viewport").boundingBox();
@@ -330,7 +404,7 @@ test("rigid group drag add/remove and no-common-vertex error", async ({ page }) 
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
 
-  // L-shape sharing the right vertex.
+  // L-shape sharing the right node.
   await page.locator('[data-tool="member"]').click();
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
@@ -341,39 +415,82 @@ test("rigid group drag add/remove and no-common-vertex error", async ({ page }) 
   await page.mouse.move(cx + 160, cy - 120, { steps: 5 });
   await page.mouse.up();
 
-  // Remove from rigid group: drag horizontal member onto vertical member.
-  await page.locator('[data-tool="rigid-remove"]').click();
-  await page.mouse.move(cx + 80, cy);
-  await page.mouse.down();
-  await page.mouse.move(cx + 160, cy - 80, { steps: 8 });
-  await page.mouse.up();
-  await expect(page.locator("#status-bar")).toContainText(/removed from the target rigid group/i);
+  // Select the shared node.
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(cx + 160 - 12, cy - 12);
+  const panel = page.locator("#properties-panel");
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
+  await expect(panel).toContainText("Connected members");
+  await expect(panel.locator("[data-connected-member]")).toHaveCount(2);
 
-  // Undo, then add them back to a rigid group.
-  await page.locator('[data-action="undo"]').click();
-  await page.locator('[data-tool="rigid-add"]').click();
-  await page.mouse.move(cx + 80, cy);
-  await page.mouse.down();
-  await page.mouse.move(cx + 160, cy - 80, { steps: 8 });
-  await page.mouse.up();
-  await expect(page.locator("#status-bar")).toContainText(/added to the target rigid group/i);
+  // Connected-member angles are always editable inputs, even inside a rigid group.
+  await expect(panel.locator('input[data-prop="connected-member-angle"]')).toHaveCount(2);
+  // Rigid-group angles are display-only spans (never editable).
+  await expect(panel.locator('input[data-prop="rigid-group-angle"]')).toHaveCount(0);
+  await expect(panel.locator('[data-prop="rigid-group-angle"]')).toHaveCount(2);
+  await expect(panel.locator('[data-prop="rigid-group-angle"]').first()).toHaveJSProperty(
+    "tagName",
+    "SPAN",
+  );
 
-  // A separate member has no common vertex -> operation error.
+  // Editing a connected-member angle rotates (moves) that member around the node.
+  const angleInput = panel.locator('input[data-prop="connected-member-angle"]').first();
+  await angleInput.fill("0");
+  await angleInput.press("Enter");
+  await expect(panel.locator('input[data-prop="connected-member-angle"]').first()).toHaveValue("0");
+
+  // Breaking the rigid group keeps the connected-member angles editable and
+  // reveals the Create rigid group button (2 non-rigid members).
+  await panel.locator('[data-action="rigid-break-all"]').click();
+  await expect(panel.locator("[data-rigid-group]")).toHaveCount(0);
+  await expect(panel.locator('input[data-prop="connected-member-angle"]')).toHaveCount(2);
+  await expect(panel.locator('[data-action="rigid-create-group"]')).toBeVisible();
+});
+
+test("Member tool simple click returns to Select and selects the clicked target", async ({ page }) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // Draw a horizontal member first.
   await page.locator('[data-tool="member"]').click();
-  await page.mouse.move(cx - 160, cy + 160);
+  await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
-  await page.mouse.move(cx, cy + 160, { steps: 5 });
+  await page.mouse.move(cx + 160, cy, { steps: 5 });
   await page.mouse.up();
-  await page.locator('[data-tool="rigid-add"]').click();
-  await page.mouse.move(cx + 80, cy);
-  await page.mouse.down();
-  await page.mouse.move(cx - 80, cy + 160, { steps: 8 });
-  await page.mouse.up();
-  await expect(page.locator("#status-bar")).toContainText(/must share a common vertex/i);
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+
+  const panel = page.locator("#properties-panel");
+
+  // Click a member (no drag) with the Member tool → returns to Select, selects member.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.click(cx, cy);
+  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  await expect(page.locator("#status-bar")).toContainText("1 members");
+
+  // Click a node (no drag) with the Member tool → returns to Select, selects node.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.click(cx - 160, cy);
+  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
+
+  // Click empty space (no drag) with the Member tool → returns to Select, clears selection.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.click(cx + 260, cy - 140);
+  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(panel).toBeHidden();
 });
 
 test("Delete tool deletes immediately and selection is limited to Draw/Edit", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const box = await page.locator("#viewport").boundingBox();
@@ -428,6 +545,7 @@ test("Delete tool deletes immediately and selection is limited to Draw/Edit", as
 
 test("properties panel, load selection and movable support", async ({ page }) => {
   await page.goto("/");
+  await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const box = await page.locator("#viewport").boundingBox();

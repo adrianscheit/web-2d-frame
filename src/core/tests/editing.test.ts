@@ -5,6 +5,7 @@ import {
   addToRigidGroup,
   breakRigidGroup,
   createRigidGroup,
+  createRigidGroupFromMembers,
   embedUsedLibrary,
   ensureNodeAt,
   findMemberNear,
@@ -285,6 +286,38 @@ describe("rigid group drag pairs and editable angles", () => {
     removePairFromRigidGroup(p, "n2", "m1", "m2");
     expect(new Set(resolvedGroups(p, "n2").flat())).toEqual(new Set(["m1", "m2"]));
     expect(resolvedGroups(p, "n2")).toHaveLength(2);
+  });
+
+  test("createRigidGroupFromMembers groups non-rigid ends and keeps existing groups", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 3, 0);
+    addNode(p, "n3", 3, 3);
+    addNode(p, "n4", 3, -3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addMember(p, "m3", "n2", "n4");
+    breakRigidGroup(p, "n2");
+    expect(resolvedGroups(p, "n2")).toHaveLength(3);
+
+    // Group only m1 and m2; m3 stays hinged.
+    createRigidGroupFromMembers(p, "n2", ["m1", "m2"]);
+    const groups = resolvedGroups(p, "n2");
+    expect(groups).toContainEqual(["m1", "m2"]);
+    expect(groups).toContainEqual(["m3"]);
+    // Each member end belongs to at most one group.
+    const flat = groups.flat();
+    expect(new Set(flat).size).toBe(flat.length);
+
+    // Members already in a rigid group are ignored; fewer than 2 candidates is a no-op.
+    createRigidGroupFromMembers(p, "n2", ["m1", "m2"]);
+    expect(resolvedGroups(p, "n2")).toEqual(groups);
+
+    // Adding two non-rigid members creates another group while preserving the first.
+    breakRigidGroup(p, "n2");
+    createRigidGroupFromMembers(p, "n2", ["m1", "m2"]);
+    expect(resolvedGroups(p, "n2")).toContainEqual(["m1", "m2"]);
+    expect(resolvedGroups(p, "n2")).toContainEqual(["m3"]);
   });
 
   test("setMemberAngleAtNode rotates the other end around the node", () => {

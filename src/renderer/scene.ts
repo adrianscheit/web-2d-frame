@@ -25,8 +25,44 @@ export function memberLabelText(
   return `${material} · ${section}`;
 }
 
+export interface MemberLabelLayout {
+  /** World-space anchor position (above the member). */
+  position: Vec2;
+  /** Screen-space rotation in radians (parallel to the member, never upside-down). */
+  rotation: number;
+}
+
+/**
+ * Layout for a member label: rotated parallel to the member, offset above it
+ * (along the text's local "up" direction), and oriented so the text always
+ * reads toward the top of the screen (never upside-down).
+ */
+export function memberLabelLayout(a: Vec2, b: Vec2, camera: Camera): MemberLabelLayout {
+  const screenA = camera.worldToScreen(a);
+  const screenB = camera.worldToScreen(b);
+  const sdx = screenB.x - screenA.x;
+  const sdy = screenB.y - screenA.y;
+  let rotation = sdx === 0 && sdy === 0 ? 0 : Math.atan2(sdy, sdx);
+  // Keep the text upright relative to the screen: rotate into [-90°, 90°].
+  if (rotation > Math.PI / 2) rotation -= Math.PI;
+  else if (rotation < -Math.PI / 2) rotation += Math.PI;
+
+  // Text local "up" direction after rotation (screen space, +Y down).
+  const up = { x: Math.sin(rotation), y: -Math.cos(rotation) };
+  const offsetPx = 12;
+  const midScreen = {
+    x: (screenA.x + screenB.x) / 2,
+    y: (screenA.y + screenB.y) / 2,
+  };
+  const labelScreen = {
+    x: midScreen.x + up.x * offsetPx,
+    y: midScreen.y + up.y * offsetPx,
+  };
+  return { position: camera.screenToWorld(labelScreen), rotation };
+}
+
 export function memberLabelPosition(a: Vec2, b: Vec2, camera: Camera): Vec2 {
-  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 12 / camera.scale };
+  return memberLabelLayout(a, b, camera).position;
 }
 
 export function memberLoadParams(load: Extract<Load, { kind: "member-udl" }>): {
@@ -160,13 +196,18 @@ export function buildScene(input: SceneInput): Primitive[] {
     }
     primitives.push({ kind: "line", a, b, color, width });
     if (input.showLabels) {
-      const labelPos = memberLabelPosition(a, b, camera);
+      const labelLayout = memberLabelLayout(a, b, camera);
       primitives.push(
         text(
-          labelPos,
+          labelLayout.position,
           memberLabelText(project, member, materialById, sectionById),
           "#475569",
-          { size: 10, align: "center", baseline: "middle" },
+          {
+            size: 10,
+            align: "center",
+            baseline: "middle",
+            rotation: labelLayout.rotation,
+          },
         ),
       );
       if (errorMembers.has(member.id) || warningMembers.has(member.id)) {

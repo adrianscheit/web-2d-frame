@@ -64,6 +64,8 @@ export interface TextPrimitive {
   align?: "left" | "center" | "right";
   baseline?: "top" | "middle" | "bottom";
   bold?: boolean;
+  /** Rotation in radians, clockwise in screen space (same as canvas `rotate`). */
+  rotation?: number;
 }
 
 export type Primitive =

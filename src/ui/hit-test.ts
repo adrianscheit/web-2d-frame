@@ -12,7 +12,7 @@ import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
 import { distPointToSegment, rigidRingRadiusPx } from "../renderer/geometry.ts";
-import { memberLabelPosition, memberLabelText, memberLoadParams } from "../renderer/scene.ts";
+import { memberLabelLayout, memberLabelText, memberLoadParams } from "../renderer/scene.ts";
 import type { Camera } from "../renderer/camera.ts";
 
 export interface RigidArcHit {
@@ -38,14 +38,20 @@ export function hitMember(project: Project, point: Point, camera: Camera, tolera
     const a = nodeById.get(member.nodeI);
     const b = nodeById.get(member.nodeJ);
     if (!a || !b) continue;
-    const labelWorld = memberLabelPosition(a, b, camera);
+    const labelLayout = memberLabelLayout(a, b, camera);
+    const labelWorld = labelLayout.position;
     const labelScreen = camera.worldToScreen(labelWorld);
     const text = memberLabelText(project, member, materialById, sectionById);
     const halfWidth = Math.max(24, text.length * 3.3);
-    const dx = Math.abs(screenPoint.x - labelScreen.x);
-    const dy = Math.abs(screenPoint.y - labelScreen.y);
-    if (dx <= halfWidth && dy <= 10) {
-      const distance = Math.hypot(dx, dy);
+    // Transform the screen delta into the rotated label's local axes.
+    const dxRaw = screenPoint.x - labelScreen.x;
+    const dyRaw = screenPoint.y - labelScreen.y;
+    const cos = Math.cos(labelLayout.rotation);
+    const sin = Math.sin(labelLayout.rotation);
+    const dx = dxRaw * cos + dyRaw * sin;
+    const dy = -dxRaw * sin + dyRaw * cos;
+    if (Math.abs(dx) <= halfWidth && Math.abs(dy) <= 10) {
+      const distance = Math.hypot(dxRaw, dyRaw);
       if (distance < bestDistance) {
         bestDistance = distance;
         best = { member, t: 0.5, point: labelWorld, distance: 0 };

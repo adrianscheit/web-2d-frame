@@ -45,9 +45,8 @@ src/
   * Instead of a single boolean per node, a node stores **rigid connection groups** — subsets of incident member ends that share the same rotational degree of freedom (e.g., `{A, B}` fixed together while `{C}` rotates freely, or `{A, B, C}` and `{D, E}` as two independent rigid groups).
   * **Direct canvas GUI (do not expose technical member IDs in dialogs):**
     * Rigidly connected members at a node are visually linked by an **arc** around the node.
-    * **Hovering** an arc highlights all members in that rigid group.
-    * **Dragging** a member onto another member at the same node creates a new rigid group.
-    * **Dragging** a member onto an existing arc adds that member to that rigid group.
+    * Selecting a node shows its connected members and rigid groups in the Properties panel, where groups can be created, edited and broken.
+    * Each member end at a node can belong to at most one rigid group (0 or 1).
 
 ## 5. Data Model (Materials & Sections)
 
@@ -58,12 +57,12 @@ src/
 ## 6. UI / UX Guidelines
 
 * **Simplified Ribbon menu** (MS Word/Outlook style):
-  * **File:** New, Load, Save, **Project Options** (display units), separate **Materials** and **Sections** library dialogs.
-  * **Draw / Edit:** Select/Pan (nodes draggable by default), Members, Properties (Material + Section defaults), Support, Loads (nodal and member loads with angle/distribution), Rigid Groups (drag add/remove), history, view. Grid/labels/loads are always shown; Esc returns to Select.
-  * **Solver:** Run solver, **Solver Settings** (modal dialog for simulation parameters such as gravity constant $g$ for self-weight), and progress modal.
+  * **File:** New, Load, Save, **Project Options** (display units, gravity constant $g$, and self-weight toggle — enabled by default and saved per project), separate **Materials** and **Sections** library dialogs.
+  * **Draw / Edit:** Select/Pan (nodes draggable by default), Members, Properties (Material + Section defaults, connected members with editable angles at nodes, read-only rigid-group angles, rigid-group editing), Support, Loads (nodal and member loads with angle/distribution), history, view. Grid/labels/loads are always shown; Esc returns to Select.
+  * **Solver:** Run solver and progress modal.
   * **Results:** Deformed shape, reactions, $N/T/M$ diagrams, indicative checks.
 * **Mode separation:** When viewing **Results** (under the Solver/Results tab), members, nodes, and loads **cannot** be edited.
-* **Standard modal dialogs:** Dimmed backdrop; closed via `X` button or clicking the backdrop. Used for Material Library, Section Library, Load dialogs, Project Options, Solver Settings, and Solver Progress.
+* **Standard modal dialogs:** Dimmed backdrop; closed via `X` button or clicking the backdrop. Used for the Welcome dialog, Material Library, Section Library, Load dialogs, Project Options, and Solver Progress.
 * **Adaptive grid & live dimensions:** Grid spacing scales with zoom (`0.1 m → 0.5 m → 1 m → 5 m`) with a separate `Snap` toggle. Show live length $L$, angle, and distance to the nearest node/support while drawing.
 * **Live validator:** Surface errors directly in the editor (e.g., dangling member ends, missing supports, mechanisms).
 * **Results lifecycle:**
