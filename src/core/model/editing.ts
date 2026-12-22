@@ -6,6 +6,7 @@
  */
 import type { Member, MemberLoadDistribution, Node, Project } from "./types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "./types.ts";
+import { angleToDirection } from "./angles.ts";
 import { BUILTIN_MATERIALS } from "../materials/library.ts";
 import { BUILTIN_SECTION_TYPES } from "../sections/library.ts";
 
@@ -555,9 +556,9 @@ export function setMemberAngleAtNode(
   if (!other) return;
   const length = Math.hypot(other.x - node.x, other.y - node.y);
   if (length === 0) return;
-  const rad = (angleDeg * Math.PI) / 180;
-  other.x = node.x + length * Math.cos(rad);
-  other.y = node.y + length * Math.sin(rad);
+  const dir = angleToDirection(angleDeg);
+  other.x = node.x + length * dir.x;
+  other.y = node.y + length * dir.y;
 }
 
 /** Set a node position without merging coincident nodes (used during drags). */
@@ -687,7 +688,10 @@ export function moveNode(project: Project, nodeId: string, x: number, y: number)
 export interface MemberLoadValues {
   /** SI: N/m */
   magnitude: number;
-  /** Degrees CCW from +X; default -90° (downward from top). */
+  /**
+   * Direction in degrees CCW from +X: 0° = right, 90° = up, 180° = left,
+   * 270°/−90° = down. Default -90° (downward from top).
+   */
   angle: number;
   distribution: MemberLoadDistribution;
 }
@@ -720,7 +724,7 @@ export function setMemberLoad(
   );
   if (!load || load.magnitude === 0) return;
   const angle = load.angle;
-  const qy = load.magnitude * Math.sin((angle * Math.PI) / 180);
+  const qy = load.magnitude * angleToDirection(angle).y;
   project.loads.push({
     kind: "member-udl",
     memberId,

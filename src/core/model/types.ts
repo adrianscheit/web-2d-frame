@@ -61,7 +61,11 @@ export function distributionFactor(distribution: MemberLoadDistribution, t: numb
   }
 }
 
-/** Default load direction: downward from the top (angle = -90° from +X). */
+/**
+ * Default load direction: downward from the top.
+ * Angles are degrees CCW from +X: 0° = right, 90° = up, 180° = left,
+ * 270° = down (equivalent to -90°). See `angles.ts`.
+ */
 export const DEFAULT_LOAD_ANGLE_DEG = -90;
 
 export interface NodalLoad {
@@ -82,7 +86,10 @@ export interface MemberUdl {
   qy: number;
   /** Preferred load magnitude, SI: N/m. When present, `qy` is kept in sync. */
   q?: number;
-  /** Direction angle in degrees CCW from +X; default -90° (downward from top). */
+  /**
+   * Direction in degrees CCW from +X: 0° = right, 90° = up, 180° = left,
+   * 270°/−90° = down. Default -90° (downward from top).
+   */
   angle?: number;
   /** Distribution along the member from node I to node J (default uniform). */
   distribution?: MemberLoadDistribution;

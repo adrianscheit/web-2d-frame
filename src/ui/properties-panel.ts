@@ -13,6 +13,7 @@ import type {
   SupportKind,
 } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
+import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
 import {
@@ -201,7 +202,7 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
     field("Distribution", distributionSelectEl),
     el("p", {
       class: "props-note",
-      text: "0° = +X right, 90° = +Y up, -90° = downward from the top. Magnitude 0 removes the load.",
+      text: "0° = right, 90° = up, 180° = left, 270°/−90° = down. Magnitude 0 removes the load.",
     }),
     el(
       "div",
@@ -228,7 +229,7 @@ function describeMemberAtNode(
   const otherId = member.nodeI === node.id ? member.nodeJ : member.nodeI;
   const other = project.nodes.find((n) => n.id === otherId);
   if (!other) return null;
-  const angle = (Math.atan2(other.y - node.y, other.x - node.x) * 180) / Math.PI;
+  const angle = directionToAngle(other.x - node.x, other.y - node.y);
   const length = Math.hypot(other.x - node.x, other.y - node.y);
   const material = materials.get(member.materialId)?.name ?? "Unknown material";
   const section = sections.get(member.sectionTypeId)?.name ?? "Unknown section";
@@ -463,7 +464,7 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
   );
   const magnitude = nodal ? Math.hypot(nodal.fx, nodal.fy) : 0;
   const angleDeg =
-    nodal && magnitude > 0 ? (Math.atan2(nodal.fy, nodal.fx) * 180) / Math.PI : DEFAULT_LOAD_ANGLE_DEG;
+    nodal && magnitude > 0 ? directionToAngle(nodal.fx, nodal.fy) : DEFAULT_LOAD_ANGLE_DEG;
   const magInput = numberInput(toDisplayForce(magnitude, forceUnit), {
     "data-prop": "node-load-magnitude",
   });
@@ -480,8 +481,8 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
       ctx.onNodalLoad(node.id, null);
       return;
     }
-    const rad = (angle * Math.PI) / 180;
-    ctx.onNodalLoad(node.id, { fx: mag * Math.cos(rad), fy: mag * Math.sin(rad), mz });
+    const direction = angleToDirection(angle);
+    ctx.onNodalLoad(node.id, { fx: mag * direction.x, fy: mag * direction.y, mz });
   };
   magInput.addEventListener("change", applyLoad);
   angleInput.addEventListener("change", applyLoad);
@@ -501,7 +502,7 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
     field(`Mz (${momentUnitLabel(forceUnit)})`, mzInput),
     el("p", {
       class: "props-note",
-      text: "0° = +X right, 90° = +Y up, -90° = downward from the top. Zero force and moment removes the load.",
+      text: "0° = right, 90° = up, 180° = left, 270°/−90° = down. Zero force and moment removes the load.",
     }),
   );
   if (nodal) {

@@ -1,6 +1,7 @@
 /** Hit testing in world coordinates (nodes, members, supports, loads, arcs). */
 import { distributionFactor, type Node, type Project, type SupportKind } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
+import { angleToDirection } from "../core/model/angles.ts";
 import {
   findMemberNear,
   findNodeNear,
@@ -205,8 +206,7 @@ export function hitLoad(
       if (!values) continue;
       const { magnitude, angle: angleDeg, distribution } = values;
       if (magnitude === 0) continue;
-      const rad = (angleDeg * Math.PI) / 180;
-      const dir = { x: Math.cos(rad), y: Math.sin(rad) };
+      const dir = angleToDirection(angleDeg);
       const samples = 10;
       const base: Point[] = [];
       const tail: Point[] = [];

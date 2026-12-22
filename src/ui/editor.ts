@@ -5,6 +5,7 @@
 import type { Project, SupportKind } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import { validateProject } from "../core/validator/validator.ts";
+import { directionToAngle } from "../core/model/angles.ts";
 import * as editing from "../core/model/editing.ts";
 import { Camera } from "../renderer/camera.ts";
 import { GLRenderer } from "../renderer/gl-renderer.ts";
@@ -497,9 +498,10 @@ export class Editor {
       }
       const end = this.snapPoint(world);
       const length = editing.distance(this.dragSupport.original, end);
-      const angleDeg =
-        (Math.atan2(end.y - this.dragSupport.original.y, end.x - this.dragSupport.original.x) * 180) /
-        Math.PI;
+      const angleDeg = directionToAngle(
+        end.x - this.dragSupport.original.x,
+        end.y - this.dragSupport.original.y,
+      );
       this.liveDraw = {
         from: this.dragSupport.original,
         to: end,
@@ -530,7 +532,7 @@ export class Editor {
     if (this.drawStart) {
       const end = this.snapPoint(world);
       const length = editing.distance(this.drawStart, end);
-      const angleDeg = (Math.atan2(end.y - this.drawStart.y, end.x - this.drawStart.x) * 180) / Math.PI;
+      const angleDeg = directionToAngle(end.x - this.drawStart.x, end.y - this.drawStart.y);
       this.liveDraw = {
         from: this.drawStart,
         to: end,

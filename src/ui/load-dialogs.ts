@@ -1,6 +1,7 @@
 /** Dialogs for editing nodal and member loads (SI in/out, display units shown). */
 import type { MemberLoadDistribution, Project } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
+import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { el, field, modalActions, numberInput, select } from "./dom.ts";
 import { alertDialog, type ModalHost } from "./modal.ts";
 import { MEMBER_LOAD_DISTRIBUTION_OPTIONS } from "./load-distributions.ts";
@@ -41,7 +42,7 @@ export function openNodalLoadDialog(
     const existingMag = Math.hypot(existing.fx, existing.fy);
     const existingAngle =
       existingMag > 0
-        ? (Math.atan2(existing.fy, existing.fx) * 180) / Math.PI
+        ? directionToAngle(existing.fx, existing.fy)
         : DEFAULT_LOAD_ANGLE_DEG;
     const magInput = numberInput(toDisplayForce(existingMag, forceUnit), { "data-prop": "nodal-magnitude" });
     const angleInput = numberInput(Number(existingAngle.toFixed(2)), { "data-prop": "nodal-angle" });
@@ -51,13 +52,13 @@ export function openNodalLoadDialog(
       { class: "modal__stack" },
       el("p", {
         class: "modal__text",
-        text: "Nodal load at the selected vertex. Positive magnitude with -90° acts downward from the top.",
+        text: "Nodal load at the selected vertex. Positive magnitude with 270° (or -90°) acts downward from the top.",
       }),
       field(`Magnitude (${forceUnitLabel(forceUnit)})`, magInput),
       field("Angle (°)", angleInput),
       el("p", {
         class: "props-note",
-        text: "0° = +X right, 90° = +Y up, -90° = downward from the top.",
+        text: "0° = right, 90° = up, 180° = left, 270°/−90° = down.",
       }),
       field(`Moment Mz (${momentUnitLabel(forceUnit)})`, mzInput),
       modalActions(
@@ -69,8 +70,8 @@ export function openNodalLoadDialog(
             void alertDialog(host, "Invalid input", "Please enter finite numbers.");
             return;
           }
-          const rad = (angleDeg * Math.PI) / 180;
-          result = { fx: magnitude * Math.cos(rad), fy: magnitude * Math.sin(rad), mz };
+          const direction = angleToDirection(angleDeg);
+          result = { fx: magnitude * direction.x, fy: magnitude * direction.y, mz };
           handle.close();
         },
         () => handle.close(),
@@ -106,7 +107,7 @@ export function openMemberLoadDialog(
       { class: "modal__stack" },
       el("p", {
         class: "modal__text",
-        text: "Member load model for the selected member. Positive magnitude with -90° acts downward from the top. Use magnitude 0 to remove.",
+        text: "Member load model for the selected member. Positive magnitude with 270° (or -90°) acts downward from the top. Use magnitude 0 to remove.",
       }),
       field(`Magnitude (${distributedUnitLabel(forceUnit)})`, magInput),
       field("Angle (°)", angleInput),

@@ -5,6 +5,7 @@
 import type { Member, Project } from "../core/model/types.ts";
 import { distributionFactor } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
+import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { memberLoadValues } from "../core/model/editing.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
@@ -391,7 +392,7 @@ function buildLoads(
       if (mag > 0) {
         const dirx = load.fx / mag;
         const diry = load.fy / mag;
-        const angleDeg = (Math.atan2(load.fy, load.fx) * 180) / Math.PI;
+        const angleDeg = directionToAngle(load.fx, load.fy);
         const from = { x: node.x - dirx * arrowLen, y: node.y - diry * arrowLen };
         primitives.push(...arrowPrimitives(from, node, color, selected ? 3 : 2, head));
         primitives.push(
@@ -434,8 +435,7 @@ function buildLoads(
       if (!values) continue;
       const { magnitude, angle: angleDeg, distribution } = values;
       if (magnitude === 0) continue;
-      const rad = (angleDeg * Math.PI) / 180;
-      const dir = { x: Math.cos(rad), y: Math.sin(rad) };
+      const dir = angleToDirection(angleDeg);
       const offset = px(camera, 24);
       const samples = 10;
       const base: Vec2[] = [];

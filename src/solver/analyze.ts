@@ -6,6 +6,7 @@
  */
 import type { Member, MemberLoadDistribution, Project } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
+import { angleToDirection } from "../core/model/angles.ts";
 import type {
   DiagramPoint,
   MemberResult,
@@ -200,11 +201,11 @@ export function analyzeProject(
       }
       if (load.q !== undefined) {
         const angle = load.angle ?? DEFAULT_LOAD_ANGLE_DEG;
-        const rad = (angle * Math.PI) / 180;
+        const direction = angleToDirection(angle);
         addDistributedLoad(
           assembly,
-          load.q * Math.cos(rad),
-          load.q * Math.sin(rad),
+          load.q * direction.x,
+          load.q * direction.y,
           load.distribution ?? "uniform",
         );
       } else {
