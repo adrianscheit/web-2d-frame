@@ -514,7 +514,7 @@ test("clicking the active function again returns to Select", async ({ page }) =>
   }
 });
 
-test("Support tool only places supports on existing nodes", async ({ page }) => {
+test("Support tool places supports on existing nodes and creates new nodes on empty space", async ({ page }) => {
   await page.goto("/");
   await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
@@ -532,15 +532,15 @@ test("Support tool only places supports on existing nodes", async ({ page }) => 
   await page.mouse.up();
   await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
 
-  // Clicking empty space with the Support tool is invalid: no node or support is created.
+  // Clicking empty space with the Support tool creates a new node with the support.
   await page.locator('[data-tool="support"]').click();
   await page.mouse.click(cx + 260, cy - 140);
-  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members · 0 supports");
+  await expect(page.locator("#status-bar")).toContainText("3 nodes · 1 members · 1 supports");
   await expect(page.locator('[data-tool="support"]')).toHaveAttribute("aria-pressed", "true");
 
-  // Clicking an existing node places the support.
+  // Clicking an existing node places the support on that node without adding a node.
   await page.mouse.click(cx - 160, cy);
-  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members · 1 supports");
+  await expect(page.locator("#status-bar")).toContainText("3 nodes · 1 members · 2 supports");
 });
 
 test("Delete tool deletes immediately and selection is limited to Draw/Edit", async ({ page }) => {

@@ -430,14 +430,22 @@ export class Editor {
     }
 
     if (this.tool === "support") {
-      // Supports can only be placed on existing nodes.
-      const node = hitNode(project, world, this.camera, 16);
-      if (!node) {
-        this.host.onStatus("Click a node to place a support. Press Esc to return to Select.");
+      const kind = this.host.getSupportKind();
+      // Clicking an existing node places the support on it.
+      const existingNode = hitNode(project, world, this.camera, 16);
+      if (existingNode) {
+        this.host.mutate((p) => {
+          p.supports = p.supports.filter((s) => s.nodeId !== existingNode.id);
+          p.supports.push({ nodeId: existingNode.id, kind });
+        });
         return;
       }
-      const kind = this.host.getSupportKind();
+      // Otherwise create a new node at the clicked point (splitting a member if
+      // clicked mid-span) and place the support on that new node.
+      const memberHit = editing.findMemberNear(project, world, this.tolerance(8));
+      const point = memberHit ? memberHit.point : this.snapPoint(world);
       this.host.mutate((p) => {
+        const node = editing.ensureNodeAt(p, point, this.tolerance(12));
         p.supports = p.supports.filter((s) => s.nodeId !== node.id);
         p.supports.push({ nodeId: node.id, kind });
       });

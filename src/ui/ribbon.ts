@@ -184,7 +184,7 @@ export function renderRibbon(
           "support",
           state,
           callbacks,
-          "Place a support at an existing node. Select a support to change its type in Properties.",
+          "Place a support on an existing node or at a new point (creates a new node, splitting a member if clicked mid-span). Select a support to change its type in Properties.",
         ),
         el(
           "label",
