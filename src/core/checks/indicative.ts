@@ -8,6 +8,7 @@ import type { Project } from "../model/types.ts";
 import type { SolverResult } from "../model/results.ts";
 import { mergeMaterials } from "../materials/library.ts";
 import { mergeSectionTypes } from "../sections/library.ts";
+import { maxMemberDisplacement } from "../model/deformation.ts";
 
 export interface MemberCheck {
   memberId: string;
@@ -39,9 +40,6 @@ const DEFLECTION_RATIO = 250;
 export function computeIndicativeChecks(project: Project, result: SolverResult): IndicativeChecks {
   const materials = new Map(mergeMaterials(project.materials).map((m) => [m.id, m]));
   const sections = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s]));
-  const displacementByNode = new Map(
-    result.displacements.map((d) => [d.nodeId, Math.hypot(d.ux, d.uy)]),
-  );
   const memberResultById = new Map(result.members.map((m) => [m.memberId, m]));
 
   const checks: MemberCheck[] = [];
@@ -56,10 +54,7 @@ export function computeIndicativeChecks(project: Project, result: SolverResult):
     const bendingStress = mr.maxAbsMoment / section.Wz;
     const utilization = strength > 0 ? (axialStress + bendingStress) / strength : 0;
 
-    const maxDeflection = Math.max(
-      displacementByNode.get(member.nodeI) ?? 0,
-      displacementByNode.get(member.nodeJ) ?? 0,
-    );
+    const maxDeflection = maxMemberDisplacement(project, result, member);
     const deflectionLimit = mr.length / DEFLECTION_RATIO;
 
     checks.push({

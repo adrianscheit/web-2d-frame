@@ -49,6 +49,13 @@ export interface MemberResult {
   maxAbsMoment: number;
   /** Local end forces [N_i, V_i, M_i, N_j, V_j, M_j] in SI */
   endForces: number[];
+  /**
+   * Local end displacements [u_i, v_i, θ_i, u_j, v_j, θ_j] in SI
+   * (m, m, rad, m, m, rad). Optional for backward compatibility with older
+   * saved results; when absent, the deformed shape falls back to nodal
+   * translations and the first nodal rotation.
+   */
+  localEndDisplacements?: number[];
 }
 
 export interface SolverResult {

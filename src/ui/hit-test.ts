@@ -12,6 +12,7 @@ import {
 } from "../core/model/editing.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
+import { sampleMemberDeformation } from "../core/model/deformation.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
 import { distPointToSegment, rigidRingRadiusPx } from "../renderer/geometry.ts";
 import { memberLabelLayout, memberLabelText, wrapLabelLine } from "../renderer/scene.ts";
@@ -92,6 +93,19 @@ export function hitDeformedMember(
   const tolerance = tolerancePx / camera.scale;
   let best: MemberHit | null = null;
   for (const member of project.members) {
+    const points = sampleMemberDeformation(project, results, member, deformationScale);
+    if (points && points.length >= 2) {
+      for (let i = 0; i < points.length - 1; i++) {
+        const a = points[i]!;
+        const b = points[i + 1]!;
+        const hit = projectPointOnSegment(point, a, b);
+        if (hit.distance <= tolerance && (!best || hit.distance < best.distance)) {
+          const t = (i + hit.t) / (points.length - 1);
+          best = { member, t, point: hit.point, distance: hit.distance };
+        }
+      }
+      continue;
+    }
     const a = deformed(member.nodeI);
     const b = deformed(member.nodeJ);
     if (!a || !b) continue;

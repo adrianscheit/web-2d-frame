@@ -6,7 +6,12 @@ import {
   localToGlobalVector,
 } from "../transformation.ts";
 import { localElementStiffness } from "../element-stiffness.ts";
-import { udlLocalComponents, localEquivalentLoads, selfWeightQy } from "../loads.ts";
+import {
+  udlLocalComponents,
+  localEquivalentLoads,
+  selfWeightQy,
+  distributionCumulatives,
+} from "../loads.ts";
 import { distributionFactor } from "../../core/model/types.ts";
 import { solveLinearSystem, SingularMatrixError } from "../linear-system.ts";
 
@@ -120,6 +125,44 @@ describe("distributionFactor", () => {
     expect(distributionFactor("triangular-symmetric", 0.5)).toBe(1);
     expect(distributionFactor("triangular-symmetric", 0.75)).toBeCloseTo(0.5, 12);
     expect(distributionFactor("triangular-symmetric", 1)).toBeCloseTo(0, 12);
+  });
+});
+
+describe("distributionCumulatives", () => {
+  test("uniform integrates to u and u²/2", () => {
+    const c = distributionCumulatives("uniform", 0.5);
+    expect(c.i0).toBeCloseTo(0.5, 12);
+    expect(c.i1).toBeCloseTo(0.125, 12);
+  });
+
+  test("triangular-start (f = 1 − t)", () => {
+    const half = distributionCumulatives("triangular-start", 0.5);
+    expect(half.i0).toBeCloseTo(0.375, 12);
+    expect(half.i1).toBeCloseTo(0.125 - 0.125 / 6, 12);
+    const full = distributionCumulatives("triangular-start", 1);
+    expect(full.i0).toBeCloseTo(0.5, 12);
+    expect(full.i1).toBeCloseTo(1 / 3, 12);
+  });
+
+  test("triangular-end (f = t)", () => {
+    const c = distributionCumulatives("triangular-end", 0.5);
+    expect(c.i0).toBeCloseTo(0.125, 12);
+    expect(c.i1).toBeCloseTo(1 / 48, 12);
+    const full = distributionCumulatives("triangular-end", 1);
+    expect(full.i0).toBeCloseTo(0.5, 12);
+    expect(full.i1).toBeCloseTo(1 / 6, 12);
+  });
+
+  test("triangular-symmetric (peak at mid-span) is continuous at u = 0.5", () => {
+    const below = distributionCumulatives("triangular-symmetric", 0.5);
+    const above = distributionCumulatives("triangular-symmetric", 0.5000001);
+    expect(below.i0).toBeCloseTo(0.25, 12);
+    expect(below.i1).toBeCloseTo(1 / 24, 12);
+    expect(above.i0).toBeCloseTo(below.i0, 5);
+    expect(above.i1).toBeCloseTo(below.i1, 5);
+    const full = distributionCumulatives("triangular-symmetric", 1);
+    expect(full.i0).toBeCloseTo(0.5, 12);
+    expect(full.i1).toBeCloseTo(0.25, 12);
   });
 });
 

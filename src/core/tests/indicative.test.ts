@@ -26,7 +26,9 @@ describe("computeIndicativeChecks", () => {
     const checks = computeIndicativeChecks(p, result);
     const check = checks.members[0]!;
     expect(check.deflectionLimit).toBeCloseTo(4 / 250, 12);
-    // End nodes are supported (zero displacement), so the check passes.
+    // End nodes have zero translation, but the member bends in between, so the
+    // interpolated maximum deflection is non-zero and still below L/250.
+    expect(check.maxDeflection).toBeGreaterThan(0);
     expect(check.deflectionOk).toBe(true);
   });
 

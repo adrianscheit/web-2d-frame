@@ -107,6 +107,42 @@ describe("analyzeProject — cantilever", () => {
   });
 });
 
+describe("analyzeProject — non-uniform distributed loads", () => {
+  test("triangular-start load: moment diagram integrates the varying load exactly", () => {
+    const L = 4;
+    const q0 = 10000; // N/m at node I, tapering to 0 at node J
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", L, 0);
+    addMember(p, "m1", "n1", "n2");
+    addSupport(p, "n1", "fixed");
+    p.loads.push({
+      kind: "member-udl",
+      memberId: "m1",
+      qy: -q0,
+      q: q0,
+      angle: -90,
+      distribution: "triangular-start",
+    });
+
+    const result = analyzeProject(p);
+    const member = result.members[0]!;
+    const momentAt = (s: number): number => {
+      const point = member.moment.find((pt) => Math.abs(pt.s - s) < 1e-9)!;
+      return point.value;
+    };
+
+    // Fixed end: -q0·L²/6, free end: 0, midspan: -q0·L²/48.
+    expect(momentAt(0)).toBeCloseTo(-(q0 * L * L) / 6, 2);
+    expect(momentAt(L / 2)).toBeCloseTo(-(q0 * L * L) / 48, 2);
+    expect(momentAt(L)).toBeCloseTo(0, 4);
+
+    const shearAtEnd = member.shear[member.shear.length - 1]!.value;
+    expect(shearAtEnd).toBeCloseTo(0, 4);
+    expect(result.reactions[0]!.fy).toBeCloseTo((q0 * L) / 2, 3);
+  });
+});
+
 describe("analyzeProject — axial behaviour", () => {
   test("axial bar elongates PL/(EA) and carries axial force P", () => {
     const L = 2;

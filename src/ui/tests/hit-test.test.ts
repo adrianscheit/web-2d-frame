@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Camera } from "../../renderer/camera.ts";
-import { hitLoad, hitMember, hitSupport } from "../hit-test.ts";
+import { hitDeformedMember, hitLoad, hitMember, hitSupport } from "../hit-test.ts";
 import {
   addNodalLoad,
   addNode,
@@ -8,6 +8,7 @@ import {
   makeProject,
   simplySupportedBeam,
 } from "../../test/fixtures.ts";
+import { analyzeProject } from "../../solver/analyze.ts";
 
 function testCamera(): Camera {
   const camera = new Camera();
@@ -35,6 +36,22 @@ describe("hitSupport", () => {
     expect(hitSupport(p, { x: 0, y: -0.1 }, camera)?.nodeId).toBe("n1");
     // Above the node is not the support symbol.
     expect(hitSupport(p, { x: 0, y: 0.1 }, camera)).toBeNull();
+  });
+});
+
+describe("hitDeformedMember", () => {
+  test("follows the curved midspan deflection instead of a straight chord", () => {
+    const camera = testCamera();
+    const p = simplySupportedBeam(4);
+    addUdl(p, "m1", -10000);
+    const result = analyzeProject(p);
+    const scale = 100;
+    // Midspan sag is about -0.00358 m × 100 ≈ -0.36 m.
+    const hit = hitDeformedMember(p, result, scale, { x: 2, y: -0.36 }, camera);
+    expect(hit?.member.id).toBe("m1");
+    expect(hit?.t).toBeCloseTo(0.5, 1);
+    // The straight chord (y = 0) is far from the sagged midspan.
+    expect(hitDeformedMember(p, result, scale, { x: 2, y: 0 }, camera)).toBeNull();
   });
 });
 

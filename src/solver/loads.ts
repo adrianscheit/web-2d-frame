@@ -42,6 +42,46 @@ export function distributionAverage(distribution: MemberLoadDistribution): numbe
   return distribution === "uniform" ? 1 : 0.5;
 }
 
+export interface DistributionCumulatives {
+  /** ∫₀ᵘ f(t) dt */
+  i0: number;
+  /** ∫₀ᵘ (u − t) f(t) dt */
+  i1: number;
+}
+
+/**
+ * Exact cumulative integrals of the normalized load distribution factor
+ * f(t) for t ∈ [0, 1]. Used to integrate shear/moment diagrams for
+ * non-uniform distributed loads. `u` is clamped to [0, 1].
+ */
+export function distributionCumulatives(
+  distribution: MemberLoadDistribution,
+  u: number,
+): DistributionCumulatives {
+  const x = Math.max(0, Math.min(1, u));
+  switch (distribution) {
+    case "triangular-start":
+      // f(t) = 1 − t
+      return { i0: x - (x * x) / 2, i1: (x * x) / 2 - (x * x * x) / 6 };
+    case "triangular-end":
+      // f(t) = t
+      return { i0: (x * x) / 2, i1: (x * x * x) / 6 };
+    case "triangular-symmetric": {
+      // f(t) = 2t for t ≤ 0.5, 2(1 − t) for t ≥ 0.5
+      if (x <= 0.5) {
+        return { i0: x * x, i1: (x * x * x) / 3 };
+      }
+      const i0 = 0.5 - (1 - x) * (1 - x);
+      // J(x) = ∫₀ˣ t f(t) dt; I1 = x · I0 − J.
+      const j = -1 / 12 + x * x - (2 / 3) * x * x * x;
+      return { i0, i1: x * i0 - j };
+    }
+    default:
+      // uniform: f(t) = 1
+      return { i0: x, i1: (x * x) / 2 };
+  }
+}
+
 /** Decompose general global distributed components into local axial/transverse. */
 export function distributedLocalComponents(
   qxGlobal: number,

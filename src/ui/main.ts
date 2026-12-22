@@ -2,6 +2,7 @@ import "./styles.css";
 import type { Project, SupportKind } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
+import { maxInterpolatedDisplacement } from "../core/model/deformation.ts";
 import { createEmptyProject, parseProjectJson, serializeProject } from "../core/schema/schema.ts";
 import { validateProject } from "../core/validator/validator.ts";
 import { History } from "../core/history.ts";
@@ -820,7 +821,11 @@ async function sectionsLibrary(): Promise<void> {
 }
 
 function computeDeformationScale(p: Project, result: SolverResult): number {
-  if (result.maxDisplacement <= 0 || p.nodes.length === 0) return 1;
+  const maxDisplacement = Math.max(
+    result.maxDisplacement,
+    maxInterpolatedDisplacement(p, result),
+  );
+  if (!(maxDisplacement > 0) || p.nodes.length === 0) return 1;
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -833,7 +838,7 @@ function computeDeformationScale(p: Project, result: SolverResult): number {
   }
   const diagonal = Math.hypot(maxX - minX, maxY - minY) || 1;
   const target = 0.08 * diagonal;
-  const scale = Math.max(1, Math.min(1e6, target / result.maxDisplacement));
+  const scale = Math.max(1, Math.min(1e6, target / maxDisplacement));
   return Number(scale.toPrecision(2));
 }
 

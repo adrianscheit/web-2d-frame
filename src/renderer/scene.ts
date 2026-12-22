@@ -7,6 +7,7 @@ import { distributionFactor } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { memberLoadValues } from "../core/model/editing.ts";
+import { sampleMemberDeformation } from "../core/model/deformation.ts";
 import { computeIndicativeChecks, type MemberCheck } from "../core/checks/indicative.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
@@ -279,8 +280,9 @@ export function buildScene(input: SceneInput): Primitive[] {
 
   // --- deformed shape ------------------------------------------------------
   if (input.results && input.diagramMode === "deformed") {
-    const dispByNode = new Map(input.results.displacements.map((d) => [d.nodeId, d]));
-    const deformedPos = (nodeId: string): Vec2 | null => {
+    const results = input.results;
+    const dispByNode = new Map(results.displacements.map((d) => [d.nodeId, d]));
+    const deformedNodePos = (nodeId: string): Vec2 | null => {
       const node = nodeById.get(nodeId);
       if (!node) return null;
       const d = dispByNode.get(nodeId);
@@ -291,8 +293,18 @@ export function buildScene(input: SceneInput): Primitive[] {
       };
     };
     for (const member of project.members) {
-      const a = deformedPos(member.nodeI);
-      const b = deformedPos(member.nodeJ);
+      const sampled = sampleMemberDeformation(project, results, member, input.deformationScale);
+      if (sampled && sampled.length >= 2) {
+        primitives.push({
+          kind: "polyline",
+          points: sampled.map((point) => ({ x: point.x, y: point.y })),
+          color: COLORS.deformed,
+          width: 2,
+        });
+        continue;
+      }
+      const a = deformedNodePos(member.nodeI);
+      const b = deformedNodePos(member.nodeJ);
       if (!a || !b) continue;
       primitives.push({ kind: "line", a, b, color: COLORS.deformed, width: 2 });
     }

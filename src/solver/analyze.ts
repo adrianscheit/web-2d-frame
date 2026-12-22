@@ -26,7 +26,7 @@ import {
 import { buildDofMap, memberEndKey } from "./dof-map.ts";
 import {
   distributedLocalComponents,
-  distributionAverage,
+  distributionCumulatives,
   localEquivalentLoadsForDistribution,
   selfWeightQy,
 } from "./loads.ts";
@@ -47,9 +47,12 @@ interface MemberAssembly {
   dofIndices: number[];
   /** Accumulated local consistent nodal loads from distributed loads. */
   eqLocal: number[];
-  /** Total local distributed load per unit length (for diagrams). */
-  qxTotal: number;
-  qyTotal: number;
+  /** Local distributed load terms (shape + magnitude) for force diagrams. */
+  distributedLoads: Array<{
+    qx: number;
+    qy: number;
+    distribution: MemberLoadDistribution;
+  }>;
 }
 
 const DIAGRAM_SAMPLES = 21;
@@ -158,8 +161,7 @@ export function analyzeProject(
       kLocal,
       dofIndices,
       eqLocal: new Array<number>(6).fill(0),
-      qxTotal: 0,
-      qyTotal: 0,
+      distributedLoads: [],
     });
   }
 
@@ -176,9 +178,9 @@ export function analyzeProject(
     const { qx, qy } = distributedLocalComponents(qxGlobal, qyGlobal, assembly.c, assembly.s);
     const eq = localEquivalentLoadsForDistribution(qx, qy, assembly.L, distribution);
     for (let i = 0; i < 6; i++) assembly.eqLocal[i]! += eq[i]!;
-    const avg = distributionAverage(distribution);
-    assembly.qxTotal += qx * avg;
-    assembly.qyTotal += qy * avg;
+    if (qx !== 0 || qy !== 0) {
+      assembly.distributedLoads.push({ qx, qy, distribution });
+    }
   };
 
   for (const load of project.loads) {
@@ -314,10 +316,31 @@ export function analyzeProject(
     const ku = matVec(assembly.kLocal as Matrix, uLocal);
     const p = ku.map((value, i) => value - assembly.eqLocal[i]!);
 
-    const { L, qxTotal, qyTotal } = assembly;
-    const axial = sampleDiagram(L, (s) => -p[0]! - qxTotal * s);
-    const shear = sampleDiagram(L, (s) => p[1]! + qyTotal * s);
-    const moment = sampleDiagram(L, (s) => -p[2]! + p[1]! * s + (qyTotal * s * s) / 2);
+    const { L, distributedLoads } = assembly;
+    const axial = sampleDiagram(L, (s) => {
+      const u = s / L;
+      let loadIntegral = 0;
+      for (const load of distributedLoads) {
+        loadIntegral += load.qx * L * distributionCumulatives(load.distribution, u).i0;
+      }
+      return -p[0]! - loadIntegral;
+    });
+    const shear = sampleDiagram(L, (s) => {
+      const u = s / L;
+      let loadIntegral = 0;
+      for (const load of distributedLoads) {
+        loadIntegral += load.qy * L * distributionCumulatives(load.distribution, u).i0;
+      }
+      return p[1]! + loadIntegral;
+    });
+    const moment = sampleDiagram(L, (s) => {
+      const u = s / L;
+      let loadIntegral = 0;
+      for (const load of distributedLoads) {
+        loadIntegral += load.qy * L * L * distributionCumulatives(load.distribution, u).i1;
+      }
+      return -p[2]! + p[1]! * s + loadIntegral;
+    });
 
     return {
       memberId: assembly.member.id,
@@ -329,6 +352,7 @@ export function analyzeProject(
       maxAbsShear: shear.maxAbs,
       maxAbsMoment: moment.maxAbs,
       endForces: p,
+      localEndDisplacements: uLocal,
     };
   });
 

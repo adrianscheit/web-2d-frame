@@ -10,7 +10,7 @@ import {
 } from "../scene.ts";
 import { analyzeProject } from "../../solver/analyze.ts";
 import { addUdl, simplySupportedBeam } from "../../test/fixtures.ts";
-import type { TextPrimitive } from "../primitives.ts";
+import { COLORS, type PolylinePrimitive, type TextPrimitive } from "../primitives.ts";
 
 function testCamera(): Camera {
   const camera = new Camera();
@@ -145,5 +145,43 @@ describe("member label wrapping and indicative checks", () => {
     expect(label!.lineColors).toHaveLength(lines.length);
     // First line is the material · section label in its neutral color.
     expect(label!.lineColors![0]).toBe("#475569");
+  });
+});
+
+describe("Deformed Shape rendering", () => {
+  test("simply supported beam under UDL is drawn as a curved polyline", () => {
+    const project = simplySupportedBeam(4);
+    addUdl(project, "m1", -10000);
+    const results = analyzeProject(project);
+    const input: SceneInput = {
+      project,
+      camera: testCamera(),
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      selectedLoadIndex: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredLoadIndex: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: null,
+      results,
+      diagramMode: "deformed",
+      deformationScale: 100,
+      showLabels: false,
+      showLoads: false,
+    };
+    const deformed = buildScene(input).filter(
+      (p): p is PolylinePrimitive =>
+        p.kind === "polyline" && p.color === COLORS.deformed,
+    );
+    expect(deformed).toHaveLength(1);
+    const points = deformed[0]!.points;
+    expect(points).toHaveLength(21);
+    // Ends stay at the support nodes, midspan sags below the original axis.
+    expect(points[0]!.y).toBeCloseTo(0, 9);
+    expect(points[points.length - 1]!.y).toBeCloseTo(0, 9);
+    expect(points[10]!.y).toBeLessThan(-0.1);
   });
 });
