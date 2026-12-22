@@ -148,12 +148,13 @@ function markDirty(): void {
 function updateStatusBar(): void {
   const validation = validateProject(project);
   const issueCount = validation.errors.length + validation.warnings.length;
+  const supportCount = project.nodes.filter((node) => node.support).length;
   const parts = [
-    `📐 ${project.nodes.length} nodes · ${project.members.length} members · ${project.supports.length} supports`,
+    `📐 ${project.nodes.length} nodes · ${project.members.length} members · ${supportCount} supports`,
     issueCount > 0
       ? `⚠️ ${validation.errors.length} errors, ${validation.warnings.length} warnings`
       : "✅ No issues",
-    `Units: ${lengthUnitLabel(project.options.lengthUnit)} / ${forceUnitLabel(project.options.forceUnit)} / ${stressUnitLabel(project.options.stressUnit)}`,
+    `Units: ${lengthUnitLabel(project.options.units.lengthUnit)} / ${forceUnitLabel(project.options.units.forceUnit)} / ${stressUnitLabel(project.options.units.stressUnit)}`,
     activeTab === "draw"
       ? "✏️ Editable"
       : activeTab === "results"
@@ -213,8 +214,8 @@ function renderResultInfo(): void {
     resultInfoPanel.replaceChildren();
     return;
   }
-  const forceUnit = project.options.forceUnit;
-  const lengthUnit = project.options.lengthUnit;
+  const forceUnit = project.options.units.forceUnit;
+  const lengthUnit = project.options.units.lengthUnit;
   if (selection.kind === "member") {
     const member = project.members.find((m) => m.id === selection.memberId);
     const memberResult = results.members.find((m) => m.memberId === selection.memberId);
@@ -382,29 +383,31 @@ function redo(): void {
 }
 
 async function editNodalLoad(nodeId: string): Promise<void> {
-  const existing = project.loads.find((l) => l.kind === "nodal" && l.nodeId === nodeId);
-  const current =
-    existing && existing.kind === "nodal"
-      ? { fx: existing.fx, fy: existing.fy, mz: existing.mz }
-      : { fx: 0, fy: 0, mz: 0 };
+  const node = project.nodes.find((n) => n.id === nodeId);
+  const existing = node?.load;
+  const current = existing
+    ? { fx: existing.fx, fy: existing.fy, mz: existing.mz }
+    : { fx: 0, fy: 0, mz: 0 };
   const input = await openNodalLoadDialog(modalHost, project, nodeId, current);
   if (!input) return;
   await mutateProject((p) => {
-    p.loads = p.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
+    const target = p.nodes.find((n) => n.id === nodeId);
+    if (!target) return;
     if (input.fx !== 0 || input.fy !== 0 || input.mz !== 0) {
-      p.loads.push({ kind: "nodal", nodeId, fx: input.fx, fy: input.fy, mz: input.mz });
+      target.load = { fx: input.fx, fy: input.fy, mz: input.mz };
+    } else {
+      delete target.load;
     }
   });
 }
 
 async function editMemberLoad(memberId: string): Promise<void> {
-  const existing = project.loads.find((l) => l.kind === "member-udl" && l.memberId === memberId);
-  const current =
-    (existing && editing.memberLoadValues(existing)) ?? {
-      magnitude: 0,
-      angle: DEFAULT_LOAD_ANGLE_DEG,
-      distribution: "uniform" as const,
-    };
+  const member = project.members.find((m) => m.id === memberId);
+  const current = editing.memberLoadValues(member?.load) ?? {
+    magnitude: 0,
+    angle: DEFAULT_LOAD_ANGLE_DEG,
+    distribution: "uniform" as const,
+  };
   const input = await openMemberLoadDialog(modalHost, project, memberId, {
     magnitude: current.magnitude,
     angleDeg: current.angle,
@@ -422,16 +425,15 @@ async function editMemberLoad(memberId: string): Promise<void> {
 
 function setSupportAt(nodeId: string, kind: SupportKind): void {
   void mutateProject((p) => {
-    p.supports = p.supports.filter((s) => s.nodeId !== nodeId);
-    p.supports.push({ nodeId, kind });
+    const node = p.nodes.find((n) => n.id === nodeId);
+    if (node) node.support = kind;
   });
 }
 
 function addSupportAtPoint(point: { x: number; y: number }, kind: SupportKind): void {
   void mutateProject((p) => {
     const node = editing.ensureNodeAt(p, point, 0.05);
-    p.supports = p.supports.filter((s) => s.nodeId !== node.id);
-    p.supports.push({ nodeId: node.id, kind });
+    node.support = kind;
   });
 }
 
@@ -443,7 +445,8 @@ function splitMemberAt(memberId: string, point: { x: number; y: number }): void 
 
 function removeSupportAt(nodeId: string): void {
   void mutateProject((p) => {
-    p.supports = p.supports.filter((s) => s.nodeId !== nodeId);
+    const node = p.nodes.find((n) => n.id === nodeId);
+    if (node) delete node.support;
   });
 }
 
@@ -457,10 +460,17 @@ function deleteMember(memberId: string): void {
   void mutateProject((p) => editing.removeMember(p, memberId));
 }
 
-function deleteLoad(index: number): void {
-  editor.setSelection(null, null);
+function deleteNodalLoad(nodeId: string): void {
   void mutateProject((p) => {
-    p.loads.splice(index, 1);
+    const node = p.nodes.find((n) => n.id === nodeId);
+    if (node) delete node.load;
+  });
+}
+
+function deleteMemberLoad(memberId: string): void {
+  void mutateProject((p) => {
+    const member = p.members.find((m) => m.id === memberId);
+    if (member) delete member.load;
   });
 }
 
@@ -498,7 +508,8 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
       );
     } else if (target.nodeId) {
       const nodeId = target.nodeId;
-      const hasSupport = project.supports.some((s) => s.nodeId === nodeId);
+      const node = project.nodes.find((n) => n.id === nodeId);
+      const hasSupport = Boolean(node?.support);
       items.push(
         { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
         { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
@@ -518,26 +529,25 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
         },
         { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
       );
+      if (node?.load) {
+        items.splice(items.length - 2, 0, {
+          label: "🗑️ Delete load",
+          onSelect: () => deleteNodalLoad(nodeId),
+        });
+      }
     } else if (target.memberId) {
       const memberId = target.memberId;
+      const member = project.members.find((m) => m.id === memberId);
       items.push(
         { label: "📉 Add/edit member load…", onSelect: () => void editMemberLoad(memberId) },
         { label: "✂️ Split member here", onSelect: () => splitMemberAt(memberId, target.world) },
         { label: "🗑️ Delete member", onSelect: () => deleteMember(memberId) },
       );
-    } else if (target.loadIndex !== null) {
-      const index = target.loadIndex;
-      const load = project.loads[index];
-      if (load) {
-        if (load.kind === "nodal") {
-          items.push({ label: "⬇️ Edit nodal load…", onSelect: () => void editNodalLoad(load.nodeId) });
-        } else {
-          items.push({
-            label: "📉 Edit member load…",
-            onSelect: () => void editMemberLoad(load.memberId),
-          });
-        }
-        items.push({ label: "🗑️ Delete load", onSelect: () => deleteLoad(index) });
+      if (member?.load) {
+        items.splice(items.length - 1, 0, {
+          label: "🗑️ Delete load",
+          onSelect: () => deleteMemberLoad(memberId),
+        });
       }
     } else if (target.rigidArc) {
       const nodeId = target.rigidArc.nodeId;
@@ -637,15 +647,20 @@ const propertiesContext: PropertiesContext = {
   },
   onSupportKind: (nodeId, kind) => {
     void mutateProject((p) => {
-      p.supports = p.supports.filter((s) => s.nodeId !== nodeId);
-      if (kind) p.supports.push({ nodeId, kind });
+      const node = p.nodes.find((n) => n.id === nodeId);
+      if (!node) return;
+      if (kind) node.support = kind;
+      else delete node.support;
     });
   },
   onNodalLoad: (nodeId, values: NodalLoadValues | null) => {
     void mutateProject((p) => {
-      p.loads = p.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
+      const node = p.nodes.find((n) => n.id === nodeId);
+      if (!node) return;
       if (values && (values.fx !== 0 || values.fy !== 0 || values.mz !== 0)) {
-        p.loads.push({ kind: "nodal", nodeId, fx: values.fx, fy: values.fy, mz: values.mz });
+        node.load = { fx: values.fx, fy: values.fy, mz: values.mz };
+      } else {
+        delete node.load;
       }
     });
   },
@@ -777,8 +792,8 @@ async function projectOptions(): Promise<void> {
   const changed = await openProjectOptions(modalHost, project);
   if (!changed) return;
   const solverChanged =
-    before.solver.g !== project.solver.g ||
-    before.solver.includeSelfWeight !== project.solver.includeSelfWeight;
+    before.options.solver.g !== project.options.solver.g ||
+    before.options.solver.includeSelfWeight !== project.options.solver.includeSelfWeight;
   if (solverChanged && project.results) {
     const ok = await confirmDialog(
       modalHost,

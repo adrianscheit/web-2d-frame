@@ -13,33 +13,38 @@ export type MemberId = string;
 export type MaterialId = string;
 export type SectionTypeId = string;
 
+export type SupportKind = "pin" | "roller" | "fixed";
+
+/**
+ * Nodal load on a node (strict SI).
+ * Angles and sign conventions follow the project-wide conventions.
+ */
+export interface NodalLoad {
+  /** SI: N (global X) */
+  fx: number;
+  /** SI: N (global Y) */
+  fy: number;
+  /** SI: N·m */
+  mz: number;
+}
+
 export interface Node {
   id: NodeId;
   /** SI: metres */
   x: number;
   y: number;
+  /** Nodal support attached to this node (absent = unsupported). */
+  support?: SupportKind;
+  /** Nodal load attached to this node (absent = no load). */
+  load?: NodalLoad;
+  /**
+   * Rigid connection groups at this node.
+   *
+   * Each inner array groups incident member ends that share the same rotational
+   * degree of freedom, e.g. `[[memberA, memberB], [memberC]]`.
+   */
+  rigidGroups?: MemberId[][];
 }
-
-export type SupportKind = "pin" | "roller" | "fixed";
-
-export interface Support {
-  nodeId: NodeId;
-  kind: SupportKind;
-}
-
-/**
- * Rigid connection groups per node.
- *
- * Each inner array groups incident member ends that share the same rotational
- * degree of freedom. Groups are independent of each other.
- */
-export interface RigidGroup {
-  nodeId: NodeId;
-  /** E.g. `[[memberA, memberB], [memberC]]` */
-  groups: MemberId[][];
-}
-
-export type LoadKind = "nodal" | "member-udl" | "self-weight";
 
 export type MemberLoadDistribution =
   | "uniform"
@@ -68,24 +73,9 @@ export function distributionFactor(distribution: MemberLoadDistribution, t: numb
  */
 export const DEFAULT_LOAD_ANGLE_DEG = -90;
 
-export interface NodalLoad {
-  kind: "nodal";
-  nodeId: NodeId;
-  /** SI: N (global X) */
-  fx: number;
-  /** SI: N (global Y) */
-  fy: number;
-  /** SI: N·m */
-  mz: number;
-}
-
-export interface MemberUdl {
-  kind: "member-udl";
-  memberId: MemberId;
-  /** Legacy global-Y uniform component, SI: N/m (kept for backward compatibility). */
-  qy: number;
-  /** Preferred load magnitude, SI: N/m. When present, `qy` is kept in sync. */
-  q?: number;
+export interface MemberLoad {
+  /** Load magnitude, SI: N/m. */
+  q: number;
   /**
    * Direction in degrees CCW from +X: 0° = right, 90° = up, 180° = left,
    * 270°/−90° = down. Default -90° (downward from top).
@@ -94,8 +84,6 @@ export interface MemberUdl {
   /** Distribution along the member from node I to node J (default uniform). */
   distribution?: MemberLoadDistribution;
 }
-
-export type Load = NodalLoad | MemberUdl;
 
 export interface Material {
   id: MaterialId;
@@ -134,13 +122,8 @@ export interface Member {
   nodeJ: NodeId;
   materialId: MaterialId;
   sectionTypeId: SectionTypeId;
-}
-
-export interface ProjectOptions {
-  /** Display units for UI presentation only. */
-  lengthUnit: "m" | "mm" | "in";
-  forceUnit: "N" | "kN";
-  stressUnit: "Pa" | "MPa";
+  /** Distributed load attached to this member (absent = no load). */
+  load?: MemberLoad;
 }
 
 export interface SolverSettings {
@@ -150,26 +133,46 @@ export interface SolverSettings {
   includeSelfWeight: boolean;
 }
 
+export interface DisplayUnits {
+  /** Display units for UI presentation only. */
+  lengthUnit: "m" | "mm" | "in";
+  forceUnit: "N" | "kN";
+  stressUnit: "Pa" | "MPa";
+}
+
+export const DEFAULT_DISPLAY_UNITS: DisplayUnits = {
+  lengthUnit: "m",
+  forceUnit: "kN",
+  stressUnit: "MPa",
+};
+
+export interface SolverSettings {
+  /** Gravity constant for self-weight, SI: m/s² */
+  g: number;
+  /** Include member self-weight (density × A × g) in the analysis */
+  includeSelfWeight: boolean;
+}
+
+export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81, includeSelfWeight: true };
+
+export interface ProjectOptions {
+  units: DisplayUnits;
+  solver: SolverSettings;
+}
+
+export const DEFAULT_PROJECT_OPTIONS: ProjectOptions = {
+  units: { ...DEFAULT_DISPLAY_UNITS },
+  solver: { ...DEFAULT_SOLVER_SETTINGS },
+};
+
 export interface Project {
   schemaVersion: number;
   name: string;
   options: ProjectOptions;
-  solver: SolverSettings;
   nodes: Node[];
   members: Member[];
-  supports: Support[];
-  rigidGroups: RigidGroup[];
-  loads: Load[];
   materials: Material[];
   sectionTypes: SectionType[];
   /** Optional embedded solver results (present in `*_solved_*.json` files). */
   results?: import("./results.ts").SolverResult;
 }
-
-export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81, includeSelfWeight: true };
-
-export const DEFAULT_PROJECT_OPTIONS: ProjectOptions = {
-  lengthUnit: "m",
-  forceUnit: "kN",
-  stressUnit: "MPa",
-};

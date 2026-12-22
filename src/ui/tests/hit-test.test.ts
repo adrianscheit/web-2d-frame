@@ -60,7 +60,7 @@ describe("hitLoad", () => {
     const camera = testCamera();
     const p = simplySupportedBeam(4);
     addUdl(p, "m1", -10000); // downward -> rectangle above the member
-    expect(hitLoad(p, { x: 2, y: 0.15 }, camera)?.index).toBe(0);
+    expect(hitLoad(p, { x: 2, y: 0.15 }, camera)).toEqual({ kind: "member-udl", memberId: "m1" });
     expect(hitLoad(p, { x: 2, y: -0.5 }, camera)).toBeNull();
   });
 
@@ -69,7 +69,7 @@ describe("hitLoad", () => {
     const p = makeProject();
     addNode(p, "n1", 0, 0);
     addNodalLoad(p, "n1", 0, -1000);
-    expect(hitLoad(p, { x: 0, y: 0.2 }, camera)?.index).toBe(0);
+    expect(hitLoad(p, { x: 0, y: 0.2 }, camera)).toEqual({ kind: "nodal", nodeId: "n1" });
     expect(hitLoad(p, { x: 1, y: 1 }, camera)).toBeNull();
   });
 });

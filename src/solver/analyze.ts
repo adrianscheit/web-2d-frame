@@ -165,8 +165,6 @@ export function analyzeProject(
     });
   }
 
-  const assemblyById = new Map(assemblies.map((a) => [a.member.id, a]));
-
   // --- loads ---------------------------------------------------------------
   report(0.35, "Assembling loads");
   const addDistributedLoad = (
@@ -183,40 +181,33 @@ export function analyzeProject(
     }
   };
 
-  for (const load of project.loads) {
-    if (load.kind === "nodal") {
-      const dofs = dofMap.nodeDofs.get(load.nodeId);
-      if (!dofs) {
-        throw new SolverError("INVALID_MODEL", `Nodal load references missing node ${load.nodeId}.`);
-      }
-      F[dofs.ux]! += load.fx;
-      F[dofs.uy]! += load.fy;
-      const firstRot = dofMap.rotDofsByNode.get(load.nodeId)?.[0];
-      if (firstRot !== undefined) F[firstRot]! += load.mz;
-    } else if (load.kind === "member-udl") {
-      const assembly = assemblyById.get(load.memberId);
-      if (!assembly) {
-        throw new SolverError(
-          "INVALID_MODEL",
-          `Member load references missing member ${load.memberId}.`,
-        );
-      }
-      if (load.q !== undefined) {
-        const angle = load.angle ?? DEFAULT_LOAD_ANGLE_DEG;
-        const direction = angleToDirection(angle);
-        addDistributedLoad(
-          assembly,
-          load.q * direction.x,
-          load.q * direction.y,
-          load.distribution ?? "uniform",
-        );
-      } else {
-        addDistributedLoad(assembly, 0, load.qy, "uniform");
-      }
+  for (const node of project.nodes) {
+    const load = node.load;
+    if (!load) continue;
+    const dofs = dofMap.nodeDofs.get(node.id);
+    if (!dofs) {
+      throw new SolverError("INVALID_MODEL", `Nodal load references missing node ${node.id}.`);
     }
+    F[dofs.ux]! += load.fx;
+    F[dofs.uy]! += load.fy;
+    const firstRot = dofMap.rotDofsByNode.get(node.id)?.[0];
+    if (firstRot !== undefined) F[firstRot]! += load.mz;
   }
 
-  if (project.solver.includeSelfWeight) {
+  for (const assembly of assemblies) {
+    const load = assembly.member.load;
+    if (!load) continue;
+    const angle = load.angle ?? DEFAULT_LOAD_ANGLE_DEG;
+    const direction = angleToDirection(angle);
+    addDistributedLoad(
+      assembly,
+      load.q * direction.x,
+      load.q * direction.y,
+      load.distribution ?? "uniform",
+    );
+  }
+
+  if (project.options.solver.includeSelfWeight) {
     for (const assembly of assemblies) {
       const material = materialById.get(assembly.member.materialId);
       const section = sectionById.get(assembly.member.sectionTypeId);
@@ -224,7 +215,7 @@ export function analyzeProject(
       addDistributedLoad(
         assembly,
         0,
-        selfWeightQy(material.density, section.A, project.solver.g),
+        selfWeightQy(material.density, section.A, project.options.solver.g),
         "uniform",
       );
     }
@@ -275,7 +266,7 @@ export function analyzeProject(
   const Ku = matVec(K, u);
   const residual = Ku.map((value, i) => value - F[i]!);
 
-  const supportNodes = new Set(project.supports.map((s) => s.nodeId));
+  const supportNodes = new Set(project.nodes.filter((n) => n.support).map((n) => n.id));
   const reactions: Reaction[] = [];
   for (const node of project.nodes) {
     if (!supportNodes.has(node.id)) continue;

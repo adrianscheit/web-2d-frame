@@ -8,7 +8,7 @@ export const HEA200 = "HEA200";
 export function makeProject(): Project {
   const p = createEmptyProject("Test");
   // Analytical unit tests ignore self-weight unless a test enables it explicitly.
-  p.solver.includeSelfWeight = false;
+  p.options.solver.includeSelfWeight = false;
   return p;
 }
 
@@ -28,7 +28,9 @@ export function addMember(
 }
 
 export function addSupport(project: Project, nodeId: string, kind: SupportKind): void {
-  project.supports.push({ nodeId, kind });
+  const node = project.nodes.find((n) => n.id === nodeId);
+  if (!node) throw new Error(`Node ${nodeId} not found`);
+  node.support = kind;
 }
 
 export function addNodalLoad(
@@ -38,11 +40,19 @@ export function addNodalLoad(
   fy: number,
   mz = 0,
 ): void {
-  project.loads.push({ kind: "nodal", nodeId, fx, fy, mz });
+  const node = project.nodes.find((n) => n.id === nodeId);
+  if (!node) throw new Error(`Node ${nodeId} not found`);
+  node.load = { fx, fy, mz };
 }
 
 export function addUdl(project: Project, memberId: string, qy: number): void {
-  project.loads.push({ kind: "member-udl", memberId, qy });
+  const member = project.members.find((m) => m.id === memberId);
+  if (!member) throw new Error(`Member ${memberId} not found`);
+  member.load = {
+    q: Math.abs(qy),
+    angle: qy < 0 ? -90 : 90,
+    distribution: "uniform",
+  };
 }
 
 /** Simple simply-supported horizontal beam with pin at I and roller at J. */

@@ -38,7 +38,7 @@ export function openNodalLoadDialog(
 ): Promise<NodalLoadInput | null> {
   return new Promise((resolve) => {
     let result: NodalLoadInput | null = null;
-    const forceUnit = project.options.forceUnit;
+    const forceUnit = project.options.units.forceUnit;
     const existingMag = Math.hypot(existing.fx, existing.fy);
     const existingAngle =
       existingMag > 0
@@ -91,7 +91,7 @@ export function openMemberLoadDialog(
 ): Promise<MemberLoadDialogInput | null> {
   return new Promise((resolve) => {
     let result: MemberLoadDialogInput | null = null;
-    const forceUnit = project.options.forceUnit;
+    const forceUnit = project.options.units.forceUnit;
     const magInput = numberInput(toDisplayDistributed(existing.magnitude, forceUnit), {
       "data-prop": "member-load-magnitude",
     });

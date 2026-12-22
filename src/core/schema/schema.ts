@@ -5,31 +5,31 @@
  * is strict and bounded (see AGENTIC.md §1 data ownership and security notes).
  */
 import {
+  DEFAULT_DISPLAY_UNITS,
   DEFAULT_PROJECT_OPTIONS,
   DEFAULT_SOLVER_SETTINGS,
-  type Load,
+  type DisplayUnits,
   type Material,
   type Member,
+  type MemberLoad,
   type MemberLoadDistribution,
+  type NodalLoad,
   type Node,
   type Project,
   type ProjectOptions,
-  type RigidGroup,
   type SectionShape,
   type SectionType,
   type SolverSettings,
-  type Support,
+  type SupportKind,
 } from "../model/types.ts";
 import type { SolverResult } from "../model/results.ts";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 1;
 
 /** Defensive limits to keep malformed/hostile files from freezing the browser. */
 export const LIMITS = {
   maxNodes: 5000,
   maxMembers: 10000,
-  maxLoads: 10000,
-  maxSupports: 5000,
   maxRigidGroups: 5000,
   maxMaterials: 500,
   maxSectionTypes: 2000,
@@ -109,26 +109,6 @@ function optionalString(value: Json, path: string): string | undefined {
   return value === undefined || value === null ? undefined : string(value, path);
 }
 
-function parseOptions(value: Json, path: string): ProjectOptions {
-  if (value === undefined || value === null) return { ...DEFAULT_PROJECT_OPTIONS };
-  const obj = record(value, path);
-  return {
-    lengthUnit: oneOf(obj.lengthUnit ?? DEFAULT_PROJECT_OPTIONS.lengthUnit, `${path}.lengthUnit`, [
-      "m",
-      "mm",
-      "in",
-    ]),
-    forceUnit: oneOf(obj.forceUnit ?? DEFAULT_PROJECT_OPTIONS.forceUnit, `${path}.forceUnit`, [
-      "N",
-      "kN",
-    ]),
-    stressUnit: oneOf(obj.stressUnit ?? DEFAULT_PROJECT_OPTIONS.stressUnit, `${path}.stressUnit`, [
-      "Pa",
-      "MPa",
-    ]),
-  };
-}
-
 function parseSolverSettings(value: Json, path: string): SolverSettings {
   if (value === undefined || value === null) return { ...DEFAULT_SOLVER_SETTINGS };
   const obj = record(value, path);
@@ -140,53 +120,83 @@ function parseSolverSettings(value: Json, path: string): SolverSettings {
   return { g, includeSelfWeight };
 }
 
+function parseUnits(value: Json, path: string): DisplayUnits {
+  if (value === undefined || value === null) return { ...DEFAULT_DISPLAY_UNITS };
+  const obj = record(value, path);
+  return {
+    lengthUnit: oneOf(obj.lengthUnit ?? DEFAULT_DISPLAY_UNITS.lengthUnit, `${path}.lengthUnit`, [
+      "m",
+      "mm",
+      "in",
+    ]),
+    forceUnit: oneOf(obj.forceUnit ?? DEFAULT_DISPLAY_UNITS.forceUnit, `${path}.forceUnit`, [
+      "N",
+      "kN",
+    ]),
+    stressUnit: oneOf(obj.stressUnit ?? DEFAULT_DISPLAY_UNITS.stressUnit, `${path}.stressUnit`, [
+      "Pa",
+      "MPa",
+    ]),
+  };
+}
+
+function parseOptions(value: Json, path: string): ProjectOptions {
+  if (value === undefined || value === null) {
+    return {
+      ...DEFAULT_PROJECT_OPTIONS,
+      units: { ...DEFAULT_DISPLAY_UNITS },
+      solver: { ...DEFAULT_SOLVER_SETTINGS },
+    };
+  }
+  const obj = record(value, path);
+  return {
+    units: parseUnits(obj.units, `${path}.units`),
+    solver: parseSolverSettings(obj.solver, `${path}.solver`),
+  };
+}
+
+const SUPPORT_KINDS = ["pin", "roller", "fixed"] as const;
+
+function parseNodalLoad(value: Json, path: string): NodalLoad {
+  const obj = record(value, path);
+  return {
+    fx: number(obj.fx ?? 0, `${path}.fx`),
+    fy: number(obj.fy ?? 0, `${path}.fy`),
+    mz: number(obj.mz ?? 0, `${path}.mz`),
+  };
+}
+
+function parseRigidGroups(value: Json, path: string): string[][] {
+  const groups = array(value, path, LIMITS.maxRigidGroups);
+  const total = groups.reduce<number>((sum, g) => sum + (Array.isArray(g) ? g.length : 0), 0);
+  if (total > LIMITS.maxMembers) fail(path, `too many entries (max ${LIMITS.maxMembers})`);
+  return groups.map((g, gi) =>
+    array(g, `${path}[${gi}]`, LIMITS.maxMembers).map((id, mi) =>
+      nonEmptyString(id, `${path}[${gi}][${mi}]`),
+    ),
+  );
+}
+
 function parseNodes(value: Json, path: string): Node[] {
   return array(value, path, LIMITS.maxNodes).map((raw, i) => {
     const p = `${path}[${i}]`;
     const obj = record(raw, p);
-    return {
+    const node: Node = {
       id: nonEmptyString(obj.id, `${p}.id`),
       x: number(obj.x, `${p}.x`),
       y: number(obj.y, `${p}.y`),
     };
-  });
-}
-
-function parseMembers(value: Json, path: string): Member[] {
-  return array(value, path, LIMITS.maxMembers).map((raw, i) => {
-    const p = `${path}[${i}]`;
-    const obj = record(raw, p);
-    return {
-      id: nonEmptyString(obj.id, `${p}.id`),
-      nodeI: nonEmptyString(obj.nodeI, `${p}.nodeI`),
-      nodeJ: nonEmptyString(obj.nodeJ, `${p}.nodeJ`),
-      materialId: nonEmptyString(obj.materialId, `${p}.materialId`),
-      sectionTypeId: nonEmptyString(obj.sectionTypeId, `${p}.sectionTypeId`),
-    };
-  });
-}
-
-function parseSupports(value: Json, path: string): Support[] {
-  return array(value, path, LIMITS.maxSupports).map((raw, i) => {
-    const p = `${path}[${i}]`;
-    const obj = record(raw, p);
-    return {
-      nodeId: nonEmptyString(obj.nodeId, `${p}.nodeId`),
-      kind: oneOf(obj.kind, `${p}.kind`, ["pin", "roller", "fixed"] as const),
-    };
-  });
-}
-
-function parseRigidGroups(value: Json, path: string): RigidGroup[] {
-  return array(value, path, LIMITS.maxRigidGroups).map((raw, i) => {
-    const p = `${path}[${i}]`;
-    const obj = record(raw, p);
-    const groups = array(obj.groups, `${p}.groups`, LIMITS.maxMembers).map((g, gi) =>
-      array(g, `${p}.groups[${gi}]`, LIMITS.maxMembers).map((id, mi) =>
-        nonEmptyString(id, `${p}.groups[${gi}][${mi}]`),
-      ),
-    );
-    return { nodeId: nonEmptyString(obj.nodeId, `${p}.nodeId`), groups };
+    if (obj.support !== undefined && obj.support !== null) {
+      node.support = oneOf(obj.support, `${p}.support`, SUPPORT_KINDS) as SupportKind;
+    }
+    if (obj.load !== undefined && obj.load !== null) {
+      node.load = parseNodalLoad(obj.load, `${p}.load`);
+    }
+    if (obj.rigidGroups !== undefined && obj.rigidGroups !== null) {
+      const groups = parseRigidGroups(obj.rigidGroups, `${p}.rigidGroups`);
+      if (groups.length > 0) node.rigidGroups = groups;
+    }
+    return node;
   });
 }
 
@@ -204,31 +214,31 @@ function parseDistribution(value: Json, path: string): MemberLoadDistribution {
   return oneOf(value, path, MEMBER_LOAD_DISTRIBUTIONS);
 }
 
-function parseLoads(value: Json, path: string): Load[] {
-  return array(value, path, LIMITS.maxLoads).map((raw, i) => {
+function parseMemberLoad(value: Json, path: string): MemberLoad {
+  const obj = record(value, path);
+  const load: MemberLoad = { q: number(obj.q, `${path}.q`) };
+  if (obj.angle !== undefined && obj.angle !== null) load.angle = number(obj.angle, `${path}.angle`);
+  if (obj.distribution !== undefined && obj.distribution !== null) {
+    load.distribution = parseDistribution(obj.distribution, `${path}.distribution`);
+  }
+  return load;
+}
+
+function parseMembers(value: Json, path: string): Member[] {
+  return array(value, path, LIMITS.maxMembers).map((raw, i) => {
     const p = `${path}[${i}]`;
     const obj = record(raw, p);
-    const kind = oneOf(obj.kind, `${p}.kind`, ["nodal", "member-udl"] as const);
-    if (kind === "nodal") {
-      return {
-        kind: "nodal",
-        nodeId: nonEmptyString(obj.nodeId, `${p}.nodeId`),
-        fx: number(obj.fx ?? 0, `${p}.fx`),
-        fy: number(obj.fy ?? 0, `${p}.fy`),
-        mz: number(obj.mz ?? 0, `${p}.mz`),
-      };
-    }
-    const udl: Load = {
-      kind: "member-udl",
-      memberId: nonEmptyString(obj.memberId, `${p}.memberId`),
-      qy: number(obj.qy ?? 0, `${p}.qy`),
+    const member: Member = {
+      id: nonEmptyString(obj.id, `${p}.id`),
+      nodeI: nonEmptyString(obj.nodeI, `${p}.nodeI`),
+      nodeJ: nonEmptyString(obj.nodeJ, `${p}.nodeJ`),
+      materialId: nonEmptyString(obj.materialId, `${p}.materialId`),
+      sectionTypeId: nonEmptyString(obj.sectionTypeId, `${p}.sectionTypeId`),
     };
-    if (obj.q !== undefined && obj.q !== null) udl.q = number(obj.q, `${p}.q`);
-    if (obj.angle !== undefined && obj.angle !== null) udl.angle = number(obj.angle, `${p}.angle`);
-    if (obj.distribution !== undefined && obj.distribution !== null) {
-      udl.distribution = parseDistribution(obj.distribution, `${p}.distribution`);
+    if (obj.load !== undefined && obj.load !== null) {
+      member.load = parseMemberLoad(obj.load, `${p}.load`);
     }
-    return udl;
+    return member;
   });
 }
 
@@ -287,8 +297,8 @@ function parseSectionTypes(value: Json, path: string): SectionType[] {
 }
 
 /**
- * Migrate older project files to the current schema version.
- * Currently only version 1 exists; missing versions are treated as 1.
+ * Validate the schema version. The project is pre-MVP, so only version 1
+ * exists; missing versions are treated as 1.
  */
 export function migrateProject(raw: Json): Record<string, Json> {
   const obj = record(raw, "$");
@@ -309,12 +319,8 @@ export function parseProject(raw: Json): Project {
     schemaVersion: SCHEMA_VERSION,
     name: obj.name === undefined ? "Untitled" : string(obj.name, "$.name"),
     options: parseOptions(obj.options, "$.options"),
-    solver: parseSolverSettings(obj.solver, "$.solver"),
     nodes: parseNodes(obj.nodes ?? [], "$.nodes"),
     members: parseMembers(obj.members ?? [], "$.members"),
-    supports: parseSupports(obj.supports ?? [], "$.supports"),
-    rigidGroups: parseRigidGroups(obj.rigidGroups ?? [], "$.rigidGroups"),
-    loads: parseLoads(obj.loads ?? [], "$.loads"),
     materials: parseMaterials(obj.materials ?? [], "$.materials"),
     sectionTypes: parseSectionTypes(obj.sectionTypes ?? [], "$.sectionTypes"),
   };
@@ -354,13 +360,12 @@ export function createEmptyProject(name = "Untitled"): Project {
   return {
     schemaVersion: SCHEMA_VERSION,
     name,
-    options: { ...DEFAULT_PROJECT_OPTIONS },
-    solver: { ...DEFAULT_SOLVER_SETTINGS },
+    options: {
+      units: { ...DEFAULT_DISPLAY_UNITS },
+      solver: { ...DEFAULT_SOLVER_SETTINGS },
+    },
     nodes: [],
     members: [],
-    supports: [],
-    rigidGroups: [],
-    loads: [],
     materials: [],
     sectionTypes: [],
   };

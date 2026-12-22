@@ -12,7 +12,7 @@ function headCell(text: string): HTMLElement {
 /** Open the Materials and Sections summary (lengths + masses per section/material). */
 export function openQuantitiesDialog(host: ModalHost, project: Project): void {
   const summary = computeQuantitySummary(project);
-  const lengthUnit = project.options.lengthUnit;
+  const lengthUnit = project.options.units.lengthUnit;
   const formatMassValue = (mass: number | null): string =>
     mass === null ? "—" : formatMass(mass);
 

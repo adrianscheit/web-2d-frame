@@ -116,14 +116,11 @@ describe("analyzeProject — non-uniform distributed loads", () => {
     addNode(p, "n2", L, 0);
     addMember(p, "m1", "n1", "n2");
     addSupport(p, "n1", "fixed");
-    p.loads.push({
-      kind: "member-udl",
-      memberId: "m1",
-      qy: -q0,
+    p.members.find((m) => m.id === "m1")!.load = {
       q: q0,
       angle: -90,
       distribution: "triangular-start",
-    });
+    };
 
     const result = analyzeProject(p);
     const member = result.members[0]!;
@@ -183,7 +180,7 @@ describe("analyzeProject — rigid connection groups", () => {
     addUdl(p, "m1", -w);
     addUdl(p, "m2", -w);
     if (withHinge) {
-      p.rigidGroups.push({ nodeId: "n2", groups: [["m1"], ["m2"]] });
+      p.nodes.find((n) => n.id === "n2")!.rigidGroups = [["m1"], ["m2"]];
     }
     return { p, L, w };
   }
@@ -219,8 +216,8 @@ describe("analyzeProject — self-weight", () => {
   test("self-weight adds density·A·g and is split equally by symmetric supports", () => {
     const L = 4;
     const p = simplySupportedBeam(L);
-    p.solver.includeSelfWeight = true;
-    p.solver.g = 9.81;
+    p.options.solver.includeSelfWeight = true;
+    p.options.solver.g = 9.81;
 
     const result = analyzeProject(p);
     const density = 7850;
@@ -232,7 +229,7 @@ describe("analyzeProject — self-weight", () => {
 
   test("self-weight is omitted when disabled", () => {
     const p = simplySupportedBeam(4);
-    p.solver.includeSelfWeight = false;
+    p.options.solver.includeSelfWeight = false;
     const result = analyzeProject(p);
     for (const r of result.reactions) expect(r.fy).toBeCloseTo(0, 9);
   });

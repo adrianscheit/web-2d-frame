@@ -164,15 +164,12 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
   // SI: kg = density (kg/m³) × area (m²) × length (m).
   const mass = material && section ? material.density * section.A * length : null;
 
-  const existingLoad = ctx.project.loads.find(
-    (l) => l.kind === "member-udl" && l.memberId === member.id,
-  );
-  const current = (existingLoad && memberLoadValues(existingLoad)) ?? {
+  const current = memberLoadValues(member.load) ?? {
     magnitude: 0,
     angle: DEFAULT_LOAD_ANGLE_DEG,
     distribution: "uniform" as MemberLoadDistribution,
   };
-  const forceUnit = ctx.project.options.forceUnit;
+  const forceUnit = ctx.project.options.units.forceUnit;
   const magInput = numberInput(toDisplayDistributed(current.magnitude, forceUnit), {
     "data-prop": "member-load-magnitude",
   });
@@ -201,7 +198,7 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
       "div",
       { class: "props-row" },
       el("span", { class: "props-label", text: "Length" }),
-      el("span", { class: "props-value", text: formatLength(length, ctx.project.options.lengthUnit) }),
+      el("span", { class: "props-value", text: formatLength(length, ctx.project.options.units.lengthUnit) }),
     ),
     el(
       "div",
@@ -251,7 +248,7 @@ function describeMemberAtNode(
   const material = materials.get(member.materialId)?.name ?? "Unknown material";
   const section = sections.get(member.sectionTypeId)?.name ?? "Unknown section";
   return {
-    description: `${material} · ${section} · ${formatLength(length, project.options.lengthUnit, 2)}`,
+    description: `${material} · ${section} · ${formatLength(length, project.options.units.lengthUnit, 2)}`,
     angle,
   };
 }
@@ -457,8 +454,8 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
 
 function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, node: Node): void {
   container.classList.add("properties-panel--selected");
-  const unit = ctx.project.options.lengthUnit;
-  const forceUnit = ctx.project.options.forceUnit;
+  const unit = ctx.project.options.units.lengthUnit;
+  const forceUnit = ctx.project.options.units.forceUnit;
   const xInput = numberInput(toDisplayLength(node.x, unit), { "data-prop": "node-x" });
   const yInput = numberInput(toDisplayLength(node.y, unit), { "data-prop": "node-y" });
   const applyCoordinates = () => {
@@ -469,16 +466,13 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
   xInput.addEventListener("change", applyCoordinates);
   yInput.addEventListener("change", applyCoordinates);
 
-  const support = ctx.project.supports.find((s) => s.nodeId === node.id);
   const supportKind = supportKindSelect(
-    support?.kind ?? "none",
+    node.support ?? "none",
     (value) => ctx.onSupportKind(node.id, value === "none" ? null : value),
     "support-kind",
   );
 
-  const nodal = ctx.project.loads.find(
-    (l): l is Extract<typeof l, { kind: "nodal" }> => l.kind === "nodal" && l.nodeId === node.id,
-  );
+  const nodal = node.load;
   const magnitude = nodal ? Math.hypot(nodal.fx, nodal.fy) : 0;
   const angleDeg =
     nodal && magnitude > 0 ? directionToAngle(nodal.fx, nodal.fy) : DEFAULT_LOAD_ANGLE_DEG;

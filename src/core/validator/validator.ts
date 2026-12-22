@@ -31,7 +31,6 @@ export function validateProject(project: Project): ValidationReport {
   const add = (issue: ValidationIssue) => issues.push(issue);
 
   const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
-  const memberById = new Map(project.members.map((m) => [m.id, m]));
   const materialIds = new Set(mergeMaterials(project.materials).map((m) => m.id));
   const sectionIds = new Set(mergeSectionTypes(project.sectionTypes).map((s) => s.id));
 
@@ -100,69 +99,22 @@ export function validateProject(project: Project): ValidationReport {
 
   // --- supports ------------------------------------------------------------
   const supportedNodes = new Set<string>();
-  const seenSupports = new Set<string>();
-  for (const support of project.supports) {
-    if (!nodeById.has(support.nodeId)) {
-      add({
-        severity: "error",
-        code: "support-missing-node",
-        message: `Support references missing node ${support.nodeId}`,
-        nodeId: support.nodeId,
-      });
-      continue;
-    }
-    if (seenSupports.has(support.nodeId)) {
-      add({
-        severity: "warning",
-        code: "duplicate-support",
-        message: `Node ${support.nodeId} has multiple supports`,
-        nodeId: support.nodeId,
-      });
-    }
-    seenSupports.add(support.nodeId);
-    supportedNodes.add(support.nodeId);
-  }
-
-  // --- loads ---------------------------------------------------------------
-  for (const load of project.loads) {
-    if (load.kind === "nodal" && !nodeById.has(load.nodeId)) {
-      add({
-        severity: "error",
-        code: "load-missing-node",
-        message: `Nodal load references missing node ${load.nodeId}`,
-        nodeId: load.nodeId,
-      });
-    }
-    if (load.kind === "member-udl" && !memberById.has(load.memberId)) {
-      add({
-        severity: "error",
-        code: "load-missing-member",
-        message: `Member load references missing member ${load.memberId}`,
-        memberId: load.memberId,
-      });
-    }
+  for (const node of project.nodes) {
+    if (node.support) supportedNodes.add(node.id);
   }
 
   // --- rigid groups --------------------------------------------------------
-  for (const rg of project.rigidGroups) {
-    if (!nodeById.has(rg.nodeId)) {
-      add({
-        severity: "error",
-        code: "rigid-group-missing-node",
-        message: `Rigid group references missing node ${rg.nodeId}`,
-        nodeId: rg.nodeId,
-      });
-      continue;
-    }
-    const incidentMembers = new Set(incident.get(rg.nodeId) ?? []);
-    for (const group of rg.groups) {
+  for (const node of project.nodes) {
+    if (!node.rigidGroups) continue;
+    const incidentMembers = new Set(incident.get(node.id) ?? []);
+    for (const group of node.rigidGroups) {
       for (const memberId of group) {
         if (!incidentMembers.has(memberId)) {
           add({
             severity: "warning",
             code: "rigid-group-non-incident",
-            message: `Rigid group at ${rg.nodeId} lists non-incident member ${memberId}`,
-            nodeId: rg.nodeId,
+            message: `Rigid group at ${node.id} lists non-incident member ${memberId}`,
+            nodeId: node.id,
             memberId,
           });
         }
@@ -184,7 +136,7 @@ export function validateProject(project: Project): ValidationReport {
   }
 
   // --- supports / unsupported islands -------------------------------------
-  if (project.members.length > 0 && project.supports.length === 0) {
+  if (project.members.length > 0 && supportedNodes.size === 0) {
     add({
       severity: "error",
       code: "no-supports",

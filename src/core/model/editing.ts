@@ -4,7 +4,7 @@
  * Implements domain rules from AGENTIC.md §4: automatic member splitting when
  * connecting mid-span, orphan-node cleanup, and rigid connection groups.
  */
-import type { Member, MemberLoadDistribution, Node, Project } from "./types.ts";
+import type { Member, MemberLoad, MemberLoadDistribution, Node, Project } from "./types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "./types.ts";
 import { angleToDirection } from "./angles.ts";
 import { BUILTIN_MATERIALS } from "../materials/library.ts";
@@ -114,25 +114,14 @@ export function splitMember(project: Project, memberId: string, point: Point): N
   // Original member now spans nodeI -> newNode.
   member.nodeJ = newNode.id;
 
-  // Duplicate member UDLs onto the new segment (same qy conserves total load).
-  const udls = project.loads.filter((l) => l.kind === "member-udl" && l.memberId === memberId);
-  for (const load of udls) {
-    if (load.kind === "member-udl") {
-      project.loads.push({
-        kind: "member-udl",
-        memberId: newMember.id,
-        qy: load.qy,
-        ...(load.q !== undefined ? { q: load.q } : {}),
-        ...(load.angle !== undefined ? { angle: load.angle } : {}),
-        ...(load.distribution !== undefined ? { distribution: load.distribution } : {}),
-      });
-    }
+  // Duplicate the member load onto the new segment (same intensity conserves load).
+  if (member.load) {
+    newMember.load = { ...member.load };
   }
 
   // Rigid groups at the original J node must now reference the new member.
-  for (const rg of project.rigidGroups) {
-    if (rg.nodeId !== nodeJ.id) continue;
-    rg.groups = rg.groups.map((group) =>
+  if (nodeJ.rigidGroups) {
+    nodeJ.rigidGroups = nodeJ.rigidGroups.map((group) =>
       group.map((id) => (id === memberId ? newMember.id : id)),
     );
   }
@@ -161,9 +150,10 @@ export function ensureNodeAt(project: Project, point: Point, tolerance: number):
 }
 
 function attachMemberToNodeGroups(project: Project, nodeId: string, memberId: string): void {
-  const entry = project.rigidGroups.find((rg) => rg.nodeId === nodeId);
-  if (entry && entry.groups.length > 0) {
-    entry.groups[0]!.push(memberId);
+  const node = project.nodes.find((n) => n.id === nodeId);
+  const groups = node?.rigidGroups;
+  if (groups && groups.length > 0) {
+    groups[0]!.push(memberId);
   }
 }
 
@@ -206,25 +196,37 @@ export function removeOrphanNodes(project: Project): void {
     keep.add(member.nodeI);
     keep.add(member.nodeJ);
   }
-  for (const support of project.supports) keep.add(support.nodeId);
-  for (const load of project.loads) {
-    if (load.kind === "nodal") keep.add(load.nodeId);
+  for (const node of project.nodes) {
+    if (node.support || node.load || (node.rigidGroups && node.rigidGroups.length > 0)) {
+      keep.add(node.id);
+    }
   }
-  for (const rg of project.rigidGroups) keep.add(rg.nodeId);
   project.nodes = project.nodes.filter((n) => keep.has(n.id));
+}
+
+/** Rewrite a node's rigid groups with a custom member-id filter/remapper. */
+function mapNodeRigidGroups(node: Node, mapId: (id: string) => string | null): void {
+  if (!node.rigidGroups) return;
+  const groups = node.rigidGroups
+    .map((group) =>
+      Array.from(
+        new Set(
+          group
+            .map(mapId)
+            .filter((id): id is string => id !== null),
+        ),
+      ),
+    )
+    .filter((group) => group.length > 0);
+  if (groups.length > 0) node.rigidGroups = groups;
+  else delete node.rigidGroups;
 }
 
 export function removeMember(project: Project, memberId: string): void {
   project.members = project.members.filter((m) => m.id !== memberId);
-  project.loads = project.loads.filter(
-    (l) => !(l.kind === "member-udl" && l.memberId === memberId),
-  );
-  for (const rg of project.rigidGroups) {
-    rg.groups = rg.groups
-      .map((group) => group.filter((id) => id !== memberId))
-      .filter((group) => group.length > 0);
+  for (const node of project.nodes) {
+    mapNodeRigidGroups(node, (id) => (id === memberId ? null : id));
   }
-  project.rigidGroups = project.rigidGroups.filter((rg) => rg.groups.length > 0);
   removeOrphanNodes(project);
 }
 
@@ -237,16 +239,6 @@ function collinearThroughNode(node: Node, a: Node, b: Node): boolean {
   const cross = Math.abs(v1.x * v2.y - v1.y * v2.x) / (len1 * len2);
   const dot = v1.x * v2.x + v1.y * v2.y;
   return cross < 1e-6 && dot < 0;
-}
-
-function sameMemberLoad(a: Project["loads"][number], b: Project["loads"][number]): boolean {
-  if (a.kind !== "member-udl" || b.kind !== "member-udl") return false;
-  return (
-    a.qy === b.qy &&
-    (a.q ?? undefined) === (b.q ?? undefined) &&
-    (a.angle ?? DEFAULT_LOAD_ANGLE_DEG) === (b.angle ?? DEFAULT_LOAD_ANGLE_DEG) &&
-    (a.distribution ?? "uniform") === (b.distribution ?? "uniform")
-  );
 }
 
 /**
@@ -298,30 +290,12 @@ export function removeNode(project: Project, nodeId: string): void {
     if (used.has(member.id)) continue;
     removedIds.add(member.id);
     project.members = project.members.filter((m) => m.id !== member.id);
-    project.loads = project.loads.filter(
-      (l) => !(l.kind === "member-udl" && l.memberId === member.id),
-    );
   }
 
   // Merge each collinear matching pair into a single member.
   for (const { m1, m2, n1, n2 } of pairs) {
-    const loads1 = project.loads.filter(
-      (l): l is Extract<typeof l, { kind: "member-udl" }> =>
-        l.kind === "member-udl" && l.memberId === m1.id,
-    );
-    const loads2 = project.loads.filter(
-      (l): l is Extract<typeof l, { kind: "member-udl" }> =>
-        l.kind === "member-udl" && l.memberId === m2.id,
-    );
-    const preserved = [...loads1];
-    if (loads1.length === 0) preserved.push(...loads2);
-    else if (loads2.length === 1 && loads1.length === 1 && !sameMemberLoad(loads1[0]!, loads2[0]!)) {
-      preserved.push(...loads2);
-    }
+    const preservedLoad = m1.load ?? m2.load;
     project.members = project.members.filter((m) => m.id !== m1.id && m.id !== m2.id);
-    project.loads = project.loads.filter(
-      (l) => !(l.kind === "member-udl" && (l.memberId === m1.id || l.memberId === m2.id)),
-    );
     const newId = nextId("M", project.members.map((m) => m.id));
     project.members.push({
       id: newId,
@@ -329,36 +303,22 @@ export function removeNode(project: Project, nodeId: string): void {
       nodeJ: n2.id,
       materialId: m1.materialId,
       sectionTypeId: m1.sectionTypeId,
+      ...(preservedLoad ? { load: { ...preservedLoad } } : {}),
     });
-    for (const load of preserved) {
-      project.loads.push({ ...load, memberId: newId });
-    }
     removedIds.add(m1.id);
     removedIds.add(m2.id);
     replacedBy.set(m1.id, newId);
     replacedBy.set(m2.id, newId);
   }
 
-  project.rigidGroups = project.rigidGroups
-    .filter((rg) => rg.nodeId !== nodeId)
-    .map((rg) => ({
-      ...rg,
-      groups: rg.groups
-        .map((group) =>
-          Array.from(
-            new Set(
-              group
-                .filter((id) => !removedIds.has(id))
-                .map((id) => replacedBy.get(id) ?? id),
-            ),
-          ),
-        )
-        .filter((group) => group.length > 0),
-    }))
-    .filter((rg) => rg.groups.length > 0);
-  project.supports = project.supports.filter((s) => s.nodeId !== nodeId);
-  project.loads = project.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
+  // The removed node disappears together with its support, load and rigid groups.
   project.nodes = project.nodes.filter((n) => n.id !== nodeId);
+  for (const remaining of project.nodes) {
+    mapNodeRigidGroups(remaining, (id) => {
+      if (removedIds.has(id)) return null;
+      return replacedBy.get(id) ?? id;
+    });
+  }
   removeOrphanNodes(project);
 }
 
@@ -366,12 +326,13 @@ export function removeNode(project: Project, nodeId: string): void {
 export function resolvedGroups(project: Project, nodeId: string): string[][] {
   const incident = incidentMembers(project, nodeId).map((m) => m.id);
   if (incident.length === 0) return [];
-  const entry = project.rigidGroups.find((rg) => rg.nodeId === nodeId);
-  if (!entry) return [incident];
+  const node = project.nodes.find((n) => n.id === nodeId);
+  const explicit = node?.rigidGroups;
+  if (!explicit) return [incident];
   const incidentSet = new Set(incident);
   const assigned = new Set<string>();
   const groups: string[][] = [];
-  for (const group of entry.groups) {
+  for (const group of explicit) {
     const filtered: string[] = [];
     for (const id of group) {
       if (incidentSet.has(id) && !assigned.has(id)) {
@@ -388,6 +349,8 @@ export function resolvedGroups(project: Project, nodeId: string): string[][] {
 }
 
 function normalizeGroups(project: Project, nodeId: string, groups: string[][]): void {
+  const node = project.nodes.find((n) => n.id === nodeId);
+  if (!node) return;
   const incident = incidentMembers(project, nodeId).map((m) => m.id);
   const incidentSet = new Set(incident);
   const seen = new Set<string>();
@@ -406,10 +369,8 @@ function normalizeGroups(project: Project, nodeId: string, groups: string[][]): 
     if (!seen.has(id)) cleaned.push([id]);
   }
   const isDefault = cleaned.length <= 1;
-  project.rigidGroups = project.rigidGroups.filter((rg) => rg.nodeId !== nodeId);
-  if (!isDefault) {
-    project.rigidGroups.push({ nodeId, groups: cleaned });
-  }
+  if (isDefault) delete node.rigidGroups;
+  else node.rigidGroups = cleaned;
 }
 
 /** Drag member A onto member B at a node: create a new rigid group {A, B}. */
@@ -603,57 +564,35 @@ export function mergeNodes(project: Project, keepId: string, removeId: string): 
     return true;
   });
   if (droppedMemberIds.size > 0) {
-    project.loads = project.loads.filter(
-      (l) => !(l.kind === "member-udl" && droppedMemberIds.has(l.memberId)),
-    );
-    for (const rg of project.rigidGroups) {
-      rg.groups = rg.groups
-        .map((group) => group.filter((id) => !droppedMemberIds.has(id)))
-        .filter((group) => group.length > 0);
+    for (const node of project.nodes) {
+      mapNodeRigidGroups(node, (id) => (droppedMemberIds.has(id) ? null : id));
     }
-    project.rigidGroups = project.rigidGroups.filter((rg) => rg.groups.length > 0);
   }
 
   // Combine supports (keep the kept node's kind when present).
-  const keepSupport = project.supports.find((s) => s.nodeId === keepId);
-  const removeSupport = project.supports.find((s) => s.nodeId === removeId);
-  project.supports = project.supports.filter((s) => s.nodeId !== removeId);
-  if (!keepSupport && removeSupport) {
-    project.supports.push({ nodeId: keepId, kind: removeSupport.kind });
-  }
+  if (!keep.support && remove.support) keep.support = remove.support;
 
   // Combine nodal loads by summing force/moment components.
-  const keepLoad = project.loads.find(
-    (l): l is Extract<typeof l, { kind: "nodal" }> => l.kind === "nodal" && l.nodeId === keepId,
-  );
-  const removeLoads = project.loads.filter(
-    (l): l is Extract<typeof l, { kind: "nodal" }> => l.kind === "nodal" && l.nodeId === removeId,
-  );
-  project.loads = project.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === removeId));
-  for (const load of removeLoads) {
-    if (keepLoad) {
-      keepLoad.fx += load.fx;
-      keepLoad.fy += load.fy;
-      keepLoad.mz += load.mz;
+  if (remove.load) {
+    if (keep.load) {
+      keep.load.fx += remove.load.fx;
+      keep.load.fy += remove.load.fy;
+      keep.load.mz += remove.load.mz;
     } else {
-      project.loads.push({ kind: "nodal", nodeId: keepId, fx: load.fx, fy: load.fy, mz: load.mz });
+      keep.load = { ...remove.load };
     }
   }
 
   // Merge rigid-group membership at the kept node.
-  const keepRigid = project.rigidGroups.find((rg) => rg.nodeId === keepId);
-  const removeRigid = project.rigidGroups.find((rg) => rg.nodeId === removeId);
-  project.rigidGroups = project.rigidGroups.filter((rg) => rg.nodeId !== removeId);
-  if (removeRigid) {
-    if (keepRigid) {
-      keepRigid.groups.push(...removeRigid.groups.map((group) => [...group]));
-    } else {
-      project.rigidGroups.push({ nodeId: keepId, groups: removeRigid.groups.map((group) => [...group]) });
-    }
+  const mergedGroups = [
+    ...(keep.rigidGroups ?? []),
+    ...(remove.rigidGroups ?? []).map((group) => [...group]),
+  ];
+  if (mergedGroups.length > 0) {
+    keep.rigidGroups = mergedGroups;
+    // Re-normalize so a member end never appears in more than one rigid group.
+    normalizeGroups(project, keepId, mergedGroups);
   }
-  // Re-normalize so a member end never appears in more than one rigid group.
-  const mergedRigid = project.rigidGroups.find((rg) => rg.nodeId === keepId);
-  if (mergedRigid) normalizeGroups(project, keepId, mergedRigid.groups);
 
   project.nodes = project.nodes.filter((n) => n.id !== removeId);
 }
@@ -697,19 +636,12 @@ export interface MemberLoadValues {
 }
 
 /** Read the load model (magnitude / angle / distribution) for a member load. */
-export function memberLoadValues(load: Project["loads"][number]): MemberLoadValues | null {
-  if (load.kind !== "member-udl") return null;
-  if (load.q !== undefined) {
-    return {
-      magnitude: load.q,
-      angle: load.angle ?? DEFAULT_LOAD_ANGLE_DEG,
-      distribution: load.distribution ?? "uniform",
-    };
-  }
+export function memberLoadValues(load: MemberLoad | null | undefined): MemberLoadValues | null {
+  if (!load) return null;
   return {
-    magnitude: Math.abs(load.qy),
-    angle: load.qy >= 0 ? 90 : DEFAULT_LOAD_ANGLE_DEG,
-    distribution: "uniform",
+    magnitude: load.q,
+    angle: load.angle ?? DEFAULT_LOAD_ANGLE_DEG,
+    distribution: load.distribution ?? "uniform",
   };
 }
 
@@ -719,20 +651,17 @@ export function setMemberLoad(
   memberId: string,
   load: MemberLoadValues | null,
 ): void {
-  project.loads = project.loads.filter(
-    (l) => !(l.kind === "member-udl" && l.memberId === memberId),
-  );
-  if (!load || load.magnitude === 0) return;
-  const angle = load.angle;
-  const qy = load.magnitude * angleToDirection(angle).y;
-  project.loads.push({
-    kind: "member-udl",
-    memberId,
-    qy,
+  const member = project.members.find((m) => m.id === memberId);
+  if (!member) return;
+  if (!load || load.magnitude === 0) {
+    delete member.load;
+    return;
+  }
+  member.load = {
     q: load.magnitude,
-    angle,
+    angle: load.angle,
     distribution: load.distribution,
-  });
+  };
 }
 
 /** Set or replace a legacy uniform global-Y load on a member (SI N/m). */

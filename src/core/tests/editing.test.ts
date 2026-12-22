@@ -57,7 +57,7 @@ describe("editing helpers", () => {
     expect(p.nodes).toHaveLength(2);
     expect(p.nodes.some((n) => n.id === "n2")).toBe(true);
     // The moved node survives and inherits the other node's support.
-    expect(p.supports).toEqual([{ nodeId: "n2", kind: "pin" }]);
+    expect(p.nodes.find((n) => n.id === "n2")!.support).toBe("pin");
     expect(p.members).toHaveLength(1);
     expect([p.members[0]!.nodeI, p.members[0]!.nodeJ]).toEqual(["n2", "n3"]);
   });
@@ -86,7 +86,9 @@ describe("member splitting", () => {
     expect(p.members).toHaveLength(2);
     expect(p.members[0]!.nodeJ).toBe(node.id);
     expect(p.members[1]!.nodeI).toBe(node.id);
-    expect(p.loads.filter((l) => l.kind === "member-udl")).toHaveLength(2);
+    expect(p.members.filter((m) => m.load)).toHaveLength(2);
+    expect(p.members[0]!.load).toEqual({ q: 1000, angle: -90, distribution: "uniform" });
+    expect(p.members[1]!.load).toEqual({ q: 1000, angle: -90, distribution: "uniform" });
   });
 
   test("splitMember at an endpoint returns the existing node", () => {
@@ -126,7 +128,7 @@ describe("removal & orphan cleanup", () => {
     addUdl(p, "m1", -1000);
     removeMember(p, "m1");
     expect(p.members).toHaveLength(0);
-    expect(p.loads).toHaveLength(0);
+    expect(p.members.some((m) => m.load)).toBe(false);
     // Nodes with supports are kept.
     expect(p.nodes).toHaveLength(2);
   });
@@ -146,7 +148,7 @@ describe("removal & orphan cleanup", () => {
     removeNode(p, "n1");
     expect(p.nodes.some((n) => n.id === "n1")).toBe(false);
     expect(p.members).toHaveLength(0);
-    expect(p.supports.some((s) => s.nodeId === "n1")).toBe(false);
+    expect(p.nodes.find((n) => n.id === "n2")!.support).toBe("roller");
   });
 });
 
@@ -170,14 +172,14 @@ describe("rigid groups", () => {
     const p = twoMemberNode();
     createRigidGroup(p, "n2", "m1", "m2");
     expect(resolvedGroups(p, "n2")).toEqual([["m1", "m2"]]);
-    expect(p.rigidGroups).toHaveLength(0);
+    expect(p.nodes.find((n) => n.id === "n2")!.rigidGroups).toBeUndefined();
   });
 
   test("addToRigidGroup moves a member into the target group", () => {
     const p = twoMemberNode();
     addNode(p, "n4", 0, 3);
     addMember(p, "m3", "n2", "n4");
-    p.rigidGroups.push({ nodeId: "n2", groups: [["m1"], ["m2", "m3"]] });
+    p.nodes.find((n) => n.id === "n2")!.rigidGroups = [["m1"], ["m2", "m3"]];
     addToRigidGroup(p, "n2", 0, "m3");
     expect(resolvedGroups(p, "n2")).toEqual([["m1", "m3"], ["m2"]]);
   });
@@ -240,50 +242,48 @@ describe("setMemberUdl", () => {
     const p = simplySupportedBeam(4);
     setMemberUdl(p, "m1", -1000);
     setMemberUdl(p, "m1", -2000);
-    expect(p.loads).toHaveLength(1);
-    expect(p.loads[0]).toEqual({
-      kind: "member-udl",
-      memberId: "m1",
-      qy: -2000,
+    const member = p.members[0]!;
+    expect(member.load).toEqual({
       q: 2000,
       angle: -90,
       distribution: "uniform",
     });
   });
 
-  test("removes the UDL when qy is zero", () => {
+  test("removes the member load when magnitude is zero", () => {
     const p = simplySupportedBeam(4);
     setMemberUdl(p, "m1", -1000);
     setMemberUdl(p, "m1", 0);
-    expect(p.loads).toHaveLength(0);
+    expect(p.members[0]!.load).toBeUndefined();
   });
 
   test("sets a member load model with angle and distribution", () => {
     const p = simplySupportedBeam(4);
     setMemberLoad(p, "m1", { magnitude: 10000, angle: -90, distribution: "triangular-end" });
-    expect(p.loads).toHaveLength(1);
-    expect(memberLoadValues(p.loads[0]!)).toEqual({
+    const member = p.members[0]!;
+    expect(member.load).toBeDefined();
+    expect(memberLoadValues(member.load)).toEqual({
       magnitude: 10000,
       angle: -90,
       distribution: "triangular-end",
     });
-    expect(p.loads[0]).toMatchObject({ kind: "member-udl", qy: -10000, q: 10000, angle: -90 });
+    expect(member.load).toEqual({ q: 10000, angle: -90, distribution: "triangular-end" });
   });
 
   test("member load angle uses 0° right, 90° up, 180° left, 270°/−90° down", () => {
     const p = simplySupportedBeam(4);
     setMemberLoad(p, "m1", { magnitude: 10000, angle: 90, distribution: "uniform" });
-    expect(p.loads[0]).toMatchObject({ qy: 10000, q: 10000, angle: 90 });
+    expect(p.members[0]!.load).toMatchObject({ q: 10000, angle: 90 });
     // 270° and -90° both point straight down.
     for (const angle of [270, -90]) {
       setMemberLoad(p, "m1", { magnitude: 10000, angle, distribution: "uniform" });
-      expect(p.loads[0]).toMatchObject({ qy: -10000, q: 10000, angle });
+      expect(p.members[0]!.load).toMatchObject({ q: 10000, angle });
     }
-    // A horizontal load has no vertical component.
-    setMemberLoad(p, "m1", { magnitude: 10000, angle: 0, distribution: "uniform" });
-    expect((p.loads[0] as { qy: number }).qy).toBeCloseTo(0, 9);
-    setMemberLoad(p, "m1", { magnitude: 10000, angle: 180, distribution: "uniform" });
-    expect((p.loads[0] as { qy: number }).qy).toBeCloseTo(0, 9);
+    // A horizontal load keeps its angle and has no vertical component.
+    for (const angle of [0, 180]) {
+      setMemberLoad(p, "m1", { magnitude: 10000, angle, distribution: "uniform" });
+      expect(p.members[0]!.load).toMatchObject({ q: 10000, angle });
+    }
   });
 });
 
@@ -379,11 +379,11 @@ describe("removeNode merging collinear matching members", () => {
     addMember(p, "m1", "n1", "n2");
     addMember(p, "m2", "n2", "n3");
     addSupport(p, "n2", "pin");
-    p.loads.push({ kind: "nodal", nodeId: "n2", fx: 1000, fy: 0, mz: 0 });
+    p.nodes.find((n) => n.id === "n2")!.load = { fx: 1000, fy: 0, mz: 0 };
     removeNode(p, "n2");
     expect(p.nodes.some((n) => n.id === "n2")).toBe(false);
-    expect(p.supports).toHaveLength(0);
-    expect(p.loads.some((l) => l.kind === "nodal")).toBe(false);
+    expect(p.nodes.some((n) => n.support)).toBe(false);
+    expect(p.nodes.some((n) => n.load)).toBe(false);
     expect(p.members).toHaveLength(1);
     expect(new Set([p.members[0]!.nodeI, p.members[0]!.nodeJ])).toEqual(new Set(["n1", "n3"]));
   });

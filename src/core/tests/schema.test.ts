@@ -22,9 +22,9 @@ describe("schema", () => {
 
   test("fills defaults for missing options and solver settings", () => {
     const parsed = parseProject({ nodes: [], members: [] });
-    expect(parsed.options.lengthUnit).toBe("m");
-    expect(parsed.solver).toEqual(DEFAULT_SOLVER_SETTINGS);
-    expect(parsed.solver.includeSelfWeight).toBe(true);
+    expect(parsed.options.units.lengthUnit).toBe("m");
+    expect(parsed.options.solver).toEqual(DEFAULT_SOLVER_SETTINGS);
+    expect(parsed.options.solver.includeSelfWeight).toBe(true);
     expect(parsed.name).toBe("Untitled");
   });
 
@@ -61,7 +61,7 @@ describe("schema", () => {
   test("rejects unknown support kinds", () => {
     const p = createEmptyProject();
     addNode(p, "n1", 0, 0);
-    p.supports.push({ nodeId: "n1", kind: "spring" as never });
+    p.nodes[0]!.support = "spring" as never;
     expect(() => parseProject(p)).toThrow(ProjectValidationError);
   });
 
@@ -115,23 +115,64 @@ describe("schema", () => {
   });
 
   test("migrates legacy member load distribution names", () => {
+    const legacyLoad = (id: string, distribution: string) => ({
+      id,
+      nodeI: "N1",
+      nodeJ: "N2",
+      materialId: "steel-S235",
+      sectionTypeId: "HEA200",
+      load: { q: 1000, angle: -90, distribution },
+    });
     const parsed = parseProject({
-      loads: [
-        { kind: "member-udl", memberId: "M1", qy: -1000, q: 1000, angle: -90, distribution: "linear" },
-        { kind: "member-udl", memberId: "M2", qy: -1000, q: 1000, angle: -90, distribution: "triangular" },
+      members: [
+        legacyLoad("M1", "linear"),
+        legacyLoad("M2", "triangular"),
+        legacyLoad("M3", "triangular-symmetric"),
+      ],
+    });
+    const distributions = parsed.members.map((member) => member.load?.distribution ?? null);
+    expect(distributions).toEqual(["triangular-start", "triangular-end", "triangular-symmetric"]);
+  });
+
+  test("parses node-owned support, load and rigid groups plus member-owned loads", () => {
+    const parsed = parseProject({
+      nodes: [
         {
-          kind: "member-udl",
-          memberId: "M3",
-          qy: -1000,
-          q: 1000,
-          angle: -90,
-          distribution: "triangular-symmetric",
+          id: "N1",
+          x: 0,
+          y: 0,
+          support: "pin",
+          load: { fx: 100, fy: -200, mz: 50 },
+          rigidGroups: [["M1"], ["M2"]],
+        },
+      ],
+      members: [
+        {
+          id: "M1",
+          nodeI: "N1",
+          nodeJ: "N2",
+          materialId: "steel-S235",
+          sectionTypeId: "HEA200",
+          load: { q: 500, angle: -90, distribution: "uniform" },
         },
       ],
     });
-    const distributions = parsed.loads.map((load) =>
-      load.kind === "member-udl" ? load.distribution : null,
-    );
-    expect(distributions).toEqual(["triangular-start", "triangular-end", "triangular-symmetric"]);
+    expect(parsed.nodes[0]).toEqual({
+      id: "N1",
+      x: 0,
+      y: 0,
+      support: "pin",
+      load: { fx: 100, fy: -200, mz: 50 },
+      rigidGroups: [["M1"], ["M2"]],
+    });
+    expect(parsed.members[0]!.load).toEqual({
+      q: 500,
+      angle: -90,
+      distribution: "uniform",
+    });
+    expect(parsed as unknown as Record<string, unknown>).not.toHaveProperty("supports");
+    expect(parsed as unknown as Record<string, unknown>).not.toHaveProperty("loads");
+    expect(parsed as unknown as Record<string, unknown>).not.toHaveProperty("rigidGroups");
+    expect(parsed as unknown as Record<string, unknown>).not.toHaveProperty("solver");
   });
 });

@@ -32,7 +32,7 @@ describe("buildDofMap", () => {
     addNode(p, "n3", 8, 0);
     addMember(p, "m1", "n1", "n2");
     addMember(p, "m2", "n2", "n3");
-    p.rigidGroups.push({ nodeId: "n2", groups: [["m1"], ["m2"]] });
+    p.nodes.find((n) => n.id === "n2")!.rigidGroups = [["m1"], ["m2"]];
 
     const map = buildDofMap(p);
     const rotM1 = map.rotDofByEnd.get(memberEndKey("m1", "j"))!;
@@ -48,7 +48,7 @@ describe("buildDofMap", () => {
     addNode(p, "n3", 4, 3);
     addMember(p, "m1", "n1", "n2");
     addMember(p, "m2", "n2", "n3");
-    p.rigidGroups.push({ nodeId: "n2", groups: [["m1"]] });
+    p.nodes.find((n) => n.id === "n2")!.rigidGroups = [["m1"]];
 
     const map = buildDofMap(p);
     expect(map.rotDofByEnd.get(memberEndKey("m1", "j"))).not.toBe(

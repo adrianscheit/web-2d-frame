@@ -4,11 +4,11 @@
  * The domain model, project JSON and solver are strictly SI. These helpers are
  * used ONLY by the UI to display/edit values in the user's chosen units.
  */
-import type { ProjectOptions } from "../core/model/types.ts";
+import type { DisplayUnits } from "../core/model/types.ts";
 
-export type LengthUnit = ProjectOptions["lengthUnit"];
-export type ForceUnit = ProjectOptions["forceUnit"];
-export type StressUnit = ProjectOptions["stressUnit"];
+export type LengthUnit = DisplayUnits["lengthUnit"];
+export type ForceUnit = DisplayUnits["forceUnit"];
+export type StressUnit = DisplayUnits["stressUnit"];
 
 const MM_PER_M = 1000;
 const M_PER_INCH = 0.0254;

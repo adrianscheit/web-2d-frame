@@ -46,7 +46,6 @@ export interface ContextTarget {
   world: { x: number; y: number };
   nodeId: string | null;
   memberId: string | null;
-  loadIndex: number | null;
   supportKind: SupportKind | null;
   rigidArc: RigidGroupSelection | null;
 }
@@ -172,7 +171,6 @@ export class Editor {
       showGrid: true,
       selectedNodeId: this.selectedNodeId,
       selectedMemberId: this.selectedMemberId,
-      selectedLoadIndex: null,
       selectedSupportNodeId: null,
       selectedRigidGroup: null,
       selectedResultMemberId:
@@ -181,7 +179,6 @@ export class Editor {
         this.resultSelection?.kind === "reaction" ? this.resultSelection.nodeId : null,
       hoveredNodeId: this.hoveredNodeId,
       hoveredMemberId: this.hoveredMemberId,
-      hoveredLoadIndex: null,
       hoveredRigidArc: null,
       validation,
       liveDraw: this.liveDraw,
@@ -201,7 +198,7 @@ export class Editor {
     const element = document.getElementById("grid-jump");
     if (!element) return;
     const step = this.camera.gridStep();
-    const unit = project.options.lengthUnit;
+    const unit = project.options.units.lengthUnit;
     const display = Number(toDisplayLength(step, unit).toPrecision(4));
     element.textContent = `Grid: ${display} ${lengthUnitLabel(unit)}`;
     element.dataset.gridStep = String(step);
@@ -243,9 +240,9 @@ export class Editor {
     if (support) return { nodeId: support.nodeId, memberId: null };
     const load = hitLoad(project, world, this.camera, 8);
     if (load) {
-      const target = project.loads[load.index];
-      if (target?.kind === "nodal") return { nodeId: target.nodeId, memberId: null };
-      if (target?.kind === "member-udl") return { nodeId: null, memberId: target.memberId };
+      return load.kind === "nodal"
+        ? { nodeId: load.nodeId, memberId: null }
+        : { nodeId: null, memberId: load.memberId };
     }
     const arc = hitRigidArc(project, world, this.camera, 6);
     if (arc) return { nodeId: arc.nodeId, memberId: null };
@@ -375,13 +372,12 @@ export class Editor {
       }
       const load = hitLoad(project, world, this.camera, 8);
       if (load) {
-        const target = project.loads[load.index];
-        if (target?.kind === "nodal") {
+        if (load.kind === "nodal") {
           // Clicking a nodal load selects its node (loads are node properties).
-          this.setSelection(target.nodeId, null);
-        } else if (target?.kind === "member-udl") {
+          this.setSelection(load.nodeId, null);
+        } else {
           // Clicking a member load selects its member.
-          this.setSelection(null, target.memberId);
+          this.setSelection(null, load.memberId);
         }
         // Loads are not member/node drag targets: dragging pans the view.
         this.beginSelectPan(event, false);
@@ -462,8 +458,8 @@ export class Editor {
       const existingNode = hitNode(project, world, this.camera, 16);
       if (existingNode) {
         this.host.mutate((p) => {
-          p.supports = p.supports.filter((s) => s.nodeId !== existingNode.id);
-          p.supports.push({ nodeId: existingNode.id, kind });
+          const node = p.nodes.find((n) => n.id === existingNode.id);
+          if (node) node.support = kind;
         });
         return;
       }
@@ -473,8 +469,7 @@ export class Editor {
       const point = memberHit ? memberHit.point : this.snapPoint(world);
       this.host.mutate((p) => {
         const node = editing.ensureNodeAt(p, point, this.tolerance(12));
-        p.supports = p.supports.filter((s) => s.nodeId !== node.id);
-        p.supports.push({ nodeId: node.id, kind });
+        node.support = kind;
       });
       return;
     }
@@ -596,9 +591,8 @@ export class Editor {
       } else {
         const load = hitLoad(project, world, this.camera, 8);
         if (load) {
-          const target = project.loads[load.index];
-          if (target?.kind === "nodal") hoverNodeId = target.nodeId;
-          else if (target?.kind === "member-udl") hoverMemberId = target.memberId;
+          if (load.kind === "nodal") hoverNodeId = load.nodeId;
+          else hoverMemberId = load.memberId;
         } else {
           const arc = hitRigidArc(project, world, this.camera, 6);
           if (arc) {
@@ -637,10 +631,10 @@ export class Editor {
       const tolerance = this.tolerance(12);
       if (drag.moved && editing.distance(target, drag.original) > tolerance) {
         this.host.mutate((p) => {
-          p.supports = p.supports.filter((s) => s.nodeId !== drag.nodeId);
+          const source = p.nodes.find((n) => n.id === drag.nodeId);
+          if (source) delete source.support;
           const node = editing.ensureNodeAt(p, target, tolerance);
-          p.supports = p.supports.filter((s) => s.nodeId !== node.id);
-          p.supports.push({ nodeId: node.id, kind: drag.kind });
+          node.support = drag.kind;
           editing.removeOrphanNodes(p);
         });
         this.host.onStatus("Support moved.");
@@ -711,7 +705,6 @@ export class Editor {
         world,
         nodeId: null,
         memberId: null,
-        loadIndex: null,
         supportKind: null,
         rigidArc: null,
       });
@@ -725,11 +718,9 @@ export class Editor {
     const member = support || node || load || arc ? null : hitMember(project, world, this.camera, 8);
     let nodeId = support?.nodeId ?? node?.id ?? arc?.nodeId ?? null;
     let memberId = member?.member.id ?? null;
-    const loadIndex = load?.index ?? null;
     if (load) {
-      const target = project.loads[load.index];
-      if (target?.kind === "nodal") nodeId = target.nodeId;
-      else if (target?.kind === "member-udl") memberId = target.memberId;
+      if (load.kind === "nodal") nodeId = load.nodeId;
+      else memberId = load.memberId;
     }
     if (memberId) this.setSelection(null, memberId);
     else if (nodeId) this.setSelection(nodeId, null);
@@ -738,7 +729,6 @@ export class Editor {
       world,
       nodeId,
       memberId,
-      loadIndex,
       supportKind: support?.kind ?? null,
       rigidArc: arc ? { nodeId: arc.nodeId, groupIndex: arc.groupIndex } : null,
     });

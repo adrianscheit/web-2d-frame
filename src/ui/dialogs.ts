@@ -7,39 +7,39 @@ import { alertDialog, type ModalHost } from "./modal.ts";
 export function openProjectOptions(host: ModalHost, project: Project): Promise<boolean> {
   return new Promise((resolve) => {
     let result = false;
-    const lengthSelect = select<Project["options"]["lengthUnit"]>(
+    const lengthSelect = select<Project["options"]["units"]["lengthUnit"]>(
       [
         { value: "m", label: "m" },
         { value: "mm", label: "mm" },
         { value: "in", label: "in" },
       ],
-      project.options.lengthUnit,
+      project.options.units.lengthUnit,
       () => {},
     );
-    const forceSelect = select<Project["options"]["forceUnit"]>(
+    const forceSelect = select<Project["options"]["units"]["forceUnit"]>(
       [
         { value: "N", label: "N" },
         { value: "kN", label: "kN" },
       ],
-      project.options.forceUnit,
+      project.options.units.forceUnit,
       () => {},
     );
-    const stressSelect = select<Project["options"]["stressUnit"]>(
+    const stressSelect = select<Project["options"]["units"]["stressUnit"]>(
       [
         { value: "Pa", label: "Pa" },
         { value: "MPa", label: "MPa" },
       ],
-      project.options.stressUnit,
+      project.options.units.stressUnit,
       () => {},
     );
-    const gInput = numberInput(project.solver.g, {
+    const gInput = numberInput(project.options.solver.g, {
       min: "0.001",
       step: "0.01",
       "data-prop": "solver-g",
     });
     const selfWeight = checkbox(
       "Include member self-weight (density × A × g)",
-      project.solver.includeSelfWeight,
+      project.options.solver.includeSelfWeight,
       { "data-prop": "solver-self-weight" },
     );
     const content = el(
@@ -60,13 +60,15 @@ export function openProjectOptions(host: ModalHost, project: Project): Promise<b
             void alertDialog(host, "Invalid input", "Gravity constant g must be a positive number.");
             return;
           }
-          project.options = {
-            lengthUnit: lengthSelect.value as Project["options"]["lengthUnit"],
-            forceUnit: forceSelect.value as Project["options"]["forceUnit"],
-            stressUnit: stressSelect.value as Project["options"]["stressUnit"],
-          };
           const next: SolverSettings = { g, includeSelfWeight: selfWeight.input.checked };
-          project.solver = next;
+          project.options = {
+            units: {
+              lengthUnit: lengthSelect.value as Project["options"]["units"]["lengthUnit"],
+              forceUnit: forceSelect.value as Project["options"]["units"]["forceUnit"],
+              stressUnit: stressSelect.value as Project["options"]["units"]["stressUnit"],
+            },
+            solver: next,
+          };
           result = true;
           handle.close();
         },

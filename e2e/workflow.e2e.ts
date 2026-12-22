@@ -47,15 +47,11 @@ test("welcome dialog: Open file without results selects Draw/Edit", async ({ pag
         schemaVersion: 1,
         name: "Unsolved beam",
         nodes: [
-          { id: "N1", x: 0, y: 0 },
-          { id: "N2", x: 4, y: 0 },
+          { id: "N1", x: 0, y: 0, support: "pin" },
+          { id: "N2", x: 4, y: 0, support: "roller" },
         ],
         members: [
           { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S235", sectionTypeId: "HEA200" },
-        ],
-        supports: [
-          { nodeId: "N1", kind: "pin" },
-          { nodeId: "N2", kind: "roller" },
         ],
       }),
     ),
@@ -191,18 +187,19 @@ test("opening a solved project jumps straight to the read-only Results view", as
     schemaVersion: 1,
     name: "Solved demo",
     nodes: [
-      { id: "N1", x: 0, y: 0 },
-      { id: "N2", x: 4, y: 0 },
+      { id: "N1", x: 0, y: 0, support: "pin" },
+      { id: "N2", x: 4, y: 0, support: "roller", load: { fx: 0, fy: -5000, mz: 0 } },
     ],
     members: [
-      { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S235", sectionTypeId: "HEA200" },
+      {
+        id: "M1",
+        nodeI: "N1",
+        nodeJ: "N2",
+        materialId: "steel-S235",
+        sectionTypeId: "HEA200",
+        load: { q: 1000, angle: -90, distribution: "uniform" },
+      },
     ],
-    supports: [
-      { nodeId: "N1", kind: "pin" },
-      { nodeId: "N2", kind: "roller" },
-    ],
-    rigidGroups: [],
-    loads: [],
     materials: [],
     sectionTypes: [],
     results: {

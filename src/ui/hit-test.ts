@@ -138,13 +138,11 @@ export function hitSupport(
   camera: Camera,
   tolerancePx = 16,
 ): SupportHit | null {
-  const supportByNode = new Map(project.supports.map((s) => [s.nodeId, s]));
   const tolerance = tolerancePx / camera.scale;
   let best: SupportHit | null = null;
   let bestDistance = Infinity;
   for (const node of project.nodes) {
-    const support = supportByNode.get(node.id);
-    if (!support) continue;
+    if (!node.support) continue;
     const dx = point.x - node.x;
     const dy = point.y - node.y;
     if (Math.abs(dx) > tolerance) continue;
@@ -152,16 +150,15 @@ export function hitSupport(
     const distance = Math.hypot(dx, dy);
     if (distance < bestDistance) {
       bestDistance = distance;
-      best = { nodeId: node.id, kind: support.kind };
+      best = { nodeId: node.id, kind: node.support };
     }
   }
   return best;
 }
 
-export interface LoadHit {
-  index: number;
-  kind: "nodal" | "member-udl";
-}
+export type LoadHit =
+  | { kind: "nodal"; nodeId: string }
+  | { kind: "member-udl"; memberId: string };
 
 function pointInPolygon(point: Point, polygon: readonly Point[]): boolean {
   let inside = false;
@@ -184,78 +181,76 @@ export function hitLoad(
   tolerancePx = 8,
 ): LoadHit | null {
   const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
-  const memberById = new Map(project.members.map((m) => [m.id, m]));
   const tolerance = tolerancePx / camera.scale;
   const arrowLen = 34 / camera.scale;
   const offset = 24 / camera.scale;
   let best: LoadHit | null = null;
   let bestDistance = tolerance;
 
-  for (let index = 0; index < project.loads.length; index++) {
-    const load = project.loads[index]!;
-    if (load.kind === "nodal") {
-      const node = nodeById.get(load.nodeId);
-      if (!node) continue;
-      const magnitude = Math.hypot(load.fx, load.fy);
-      if (magnitude > 0) {
-        const dirx = load.fx / magnitude;
-        const diry = load.fy / magnitude;
-        const from = { x: node.x - dirx * arrowLen, y: node.y - diry * arrowLen };
-        const distance = distPointToSegment(point, from, node);
-        if (distance <= bestDistance) {
-          bestDistance = distance;
-          best = { index, kind: "nodal" };
-        }
+  for (const node of project.nodes) {
+    const load = node.load;
+    if (!load) continue;
+    const magnitude = Math.hypot(load.fx, load.fy);
+    if (magnitude > 0) {
+      const dirx = load.fx / magnitude;
+      const diry = load.fy / magnitude;
+      const from = { x: node.x - dirx * arrowLen, y: node.y - diry * arrowLen };
+      const distance = distPointToSegment(point, from, node);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = { kind: "nodal", nodeId: node.id };
       }
-      if (load.mz !== 0) {
-        const radius = 18 / camera.scale;
-        const distance = Math.abs(Math.hypot(point.x - node.x, point.y - node.y) - radius);
-        if (distance <= bestDistance) {
-          bestDistance = distance;
-          best = { index, kind: "nodal" };
-        }
+    }
+    if (load.mz !== 0) {
+      const radius = 18 / camera.scale;
+      const distance = Math.abs(Math.hypot(point.x - node.x, point.y - node.y) - radius);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = { kind: "nodal", nodeId: node.id };
       }
-    } else if (load.kind === "member-udl") {
-      const member = memberById.get(load.memberId);
-      if (!member) continue;
-      const a = nodeById.get(member.nodeI);
-      const b = nodeById.get(member.nodeJ);
-      if (!a || !b) continue;
-      const values = memberLoadValues(load);
-      if (!values) continue;
-      const { magnitude, angle: angleDeg, distribution } = values;
-      if (magnitude === 0) continue;
-      const dir = angleToDirection(angleDeg);
-      const samples = 10;
-      const base: Point[] = [];
-      const tail: Point[] = [];
-      for (let i = 0; i <= samples; i++) {
-        const t = i / samples;
-        const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-        const factor = distributionFactor(distribution, t);
-        base.push(p);
-        tail.push({ x: p.x - dir.x * offset * factor, y: p.y - dir.y * offset * factor });
-      }
-      const polygon = [...base, ...tail.slice().reverse()];
-      if (pointInPolygon(point, polygon)) {
-        best = { index, kind: "member-udl" };
-        bestDistance = 0;
-        continue;
-      }
-      for (let i = 0; i < 5; i++) {
-        const t = (i + 0.5) / 5;
-        const factor = distributionFactor(distribution, t);
-        if (factor <= 1e-6) continue;
-        const basePt = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-        const from = {
-          x: basePt.x - dir.x * offset * factor,
-          y: basePt.y - dir.y * offset * factor,
-        };
-        const distance = distPointToSegment(point, from, basePt);
-        if (distance <= bestDistance) {
-          bestDistance = distance;
-          best = { index, kind: "member-udl" };
-        }
+    }
+  }
+
+  for (const member of project.members) {
+    const load = member.load;
+    if (!load) continue;
+    const a = nodeById.get(member.nodeI);
+    const b = nodeById.get(member.nodeJ);
+    if (!a || !b) continue;
+    const values = memberLoadValues(load);
+    if (!values) continue;
+    const { magnitude, angle: angleDeg, distribution } = values;
+    if (magnitude === 0) continue;
+    const dir = angleToDirection(angleDeg);
+    const samples = 10;
+    const base: Point[] = [];
+    const tail: Point[] = [];
+    for (let i = 0; i <= samples; i++) {
+      const t = i / samples;
+      const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      const factor = distributionFactor(distribution, t);
+      base.push(p);
+      tail.push({ x: p.x - dir.x * offset * factor, y: p.y - dir.y * offset * factor });
+    }
+    const polygon = [...base, ...tail.slice().reverse()];
+    if (pointInPolygon(point, polygon)) {
+      best = { kind: "member-udl", memberId: member.id };
+      bestDistance = 0;
+      continue;
+    }
+    for (let i = 0; i < 5; i++) {
+      const t = (i + 0.5) / 5;
+      const factor = distributionFactor(distribution, t);
+      if (factor <= 1e-6) continue;
+      const basePt = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      const from = {
+        x: basePt.x - dir.x * offset * factor,
+        y: basePt.y - dir.y * offset * factor,
+      };
+      const distance = distPointToSegment(point, from, basePt);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = { kind: "member-udl", memberId: member.id };
       }
     }
   }

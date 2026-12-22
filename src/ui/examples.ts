@@ -17,24 +17,17 @@ export interface ExampleProject {
 function simplySupportedBeam(): Project {
   const p = createEmptyProject("Simply supported beam");
   p.nodes = [
-    { id: "N1", x: 0, y: 0 },
-    { id: "N2", x: 4, y: 0 },
+    { id: "N1", x: 0, y: 0, support: "pin" },
+    { id: "N2", x: 4, y: 0, support: "roller" },
   ];
   p.members = [
-    { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S235", sectionTypeId: "HEA200" },
-  ];
-  p.supports = [
-    { nodeId: "N1", kind: "pin" },
-    { nodeId: "N2", kind: "roller" },
-  ];
-  p.loads = [
     {
-      kind: "member-udl",
-      memberId: "M1",
-      qy: -10000,
-      q: 10000,
-      angle: -90,
-      distribution: "uniform",
+      id: "M1",
+      nodeI: "N1",
+      nodeJ: "N2",
+      materialId: "steel-S235",
+      sectionTypeId: "HEA200",
+      load: { q: 10000, angle: -90, distribution: "uniform" },
     },
   ];
   return p;
@@ -43,44 +36,34 @@ function simplySupportedBeam(): Project {
 function cantileverBeam(): Project {
   const p = createEmptyProject("Cantilever beam");
   p.nodes = [
-    { id: "N1", x: 0, y: 0 },
-    { id: "N2", x: 3, y: 0 },
+    { id: "N1", x: 0, y: 0, support: "fixed" },
+    { id: "N2", x: 3, y: 0, load: { fx: 0, fy: -5000, mz: 0 } },
   ];
   p.members = [
     { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S355", sectionTypeId: "IPE200" },
   ];
-  p.supports = [{ nodeId: "N1", kind: "fixed" }];
-  p.loads = [{ kind: "nodal", nodeId: "N2", fx: 0, fy: -5000, mz: 0 }];
   return p;
 }
 
 function portalFrame(): Project {
   const p = createEmptyProject("Portal frame");
   p.nodes = [
-    { id: "N1", x: 0, y: 0 },
-    { id: "N2", x: 0, y: 3 },
+    { id: "N1", x: 0, y: 0, support: "pin" },
+    { id: "N2", x: 0, y: 3, load: { fx: 10000, fy: 0, mz: 0 } },
     { id: "N3", x: 6, y: 3 },
-    { id: "N4", x: 6, y: 0 },
+    { id: "N4", x: 6, y: 0, support: "pin" },
   ];
   p.members = [
     { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S235", sectionTypeId: "HEA240" },
-    { id: "M2", nodeI: "N2", nodeJ: "N3", materialId: "steel-S235", sectionTypeId: "HEA240" },
-    { id: "M3", nodeI: "N3", nodeJ: "N4", materialId: "steel-S235", sectionTypeId: "HEA240" },
-  ];
-  p.supports = [
-    { nodeId: "N1", kind: "pin" },
-    { nodeId: "N4", kind: "pin" },
-  ];
-  p.loads = [
-    { kind: "nodal", nodeId: "N2", fx: 10000, fy: 0, mz: 0 },
     {
-      kind: "member-udl",
-      memberId: "M2",
-      qy: -5000,
-      q: 5000,
-      angle: -90,
-      distribution: "uniform",
+      id: "M2",
+      nodeI: "N2",
+      nodeJ: "N3",
+      materialId: "steel-S235",
+      sectionTypeId: "HEA240",
+      load: { q: 5000, angle: -90, distribution: "uniform" },
     },
+    { id: "M3", nodeI: "N3", nodeJ: "N4", materialId: "steel-S235", sectionTypeId: "HEA240" },
   ];
   return p;
 }
@@ -128,8 +111,8 @@ function steelTrussBridge(): Project {
   const bottomHeight = 4;
 
   // The supports are shared by the top chord, the flat road and the bottom chord.
-  p.nodes.push({ id: "S0", x: 0, y: 0 });
-  p.nodes.push({ id: `S${panels}`, x: panels * panelWidth, y: 0 });
+  p.nodes.push({ id: "S0", x: 0, y: 0, support: "pin" });
+  p.nodes.push({ id: `S${panels}`, x: panels * panelWidth, y: 0, support: "roller" });
 
   // Interior nodes of the top chord, flat road and bottom chord.
   for (let i = 1; i < panels; i++) {
@@ -175,41 +158,23 @@ function steelTrussBridge(): Project {
     }
   }
 
-  // One pin support and one roller support at the road ends.
-  p.supports = [
-    { nodeId: "S0", kind: "pin" },
-    { nodeId: `S${panels}`, kind: "roller" },
-  ];
-
   // 8 kN/m downward load on the flat road deck.
-  for (let i = 0; i < panels; i++) {
-    p.loads.push({
-      kind: "member-udl",
-      memberId: `MR${i}`,
-      qy: -deckLoad,
+  for (const member of p.members) {
+    if (!member.id.startsWith("MR")) continue;
+    member.load = {
       q: deckLoad,
       angle: -90,
       distribution: "uniform",
-    });
+    };
   }
 
   // Point loads roughly at midspan simulating heavy installations: equipment
   // mounted on the top chord and hanging loads on the bottom chord.
   const mid = panels / 2;
-  p.loads.push({
-    kind: "nodal",
-    nodeId: `T${mid}`,
-    fx: 0,
-    fy: -topEquipmentLoad,
-    mz: 0,
-  });
-  p.loads.push({
-    kind: "nodal",
-    nodeId: `B${mid}`,
-    fx: 0,
-    fy: -bottomEquipmentLoad,
-    mz: 0,
-  });
+  const topNode = p.nodes.find((node) => node.id === `T${mid}`);
+  if (topNode) topNode.load = { fx: 0, fy: -topEquipmentLoad, mz: 0 };
+  const bottomNode = p.nodes.find((node) => node.id === `B${mid}`);
+  if (bottomNode) bottomNode.load = { fx: 0, fy: -bottomEquipmentLoad, mz: 0 };
 
   return p;
 }

@@ -2,7 +2,7 @@
  * Pure scene builder: converts the domain model + UI state into renderable
  * primitives (world coordinates). Testable without WebGL.
  */
-import type { Member, Project, ProjectOptions } from "../core/model/types.ts";
+import type { DisplayUnits, Member, Project } from "../core/model/types.ts";
 import { distributionFactor } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
@@ -73,7 +73,7 @@ function wrapColoredLabelLines(lines: LabelLine[]): LabelLine[] {
 /** Result lines appended to a member label in the Indicative Checks diagram mode. */
 export function memberCheckLabelLines(
   check: MemberCheck,
-  options: ProjectOptions,
+  options: Pick<DisplayUnits, "lengthUnit" | "forceUnit" | "stressUnit">,
 ): LabelLine[] {
   const stressColor = check.stressOk ? LABEL_OK_COLOR : LABEL_BAD_COLOR;
   const deflectionColor = check.deflectionOk ? LABEL_OK_COLOR : LABEL_BAD_COLOR;
@@ -147,14 +147,12 @@ export interface SceneInput {
   showGrid: boolean;
   selectedNodeId: string | null;
   selectedMemberId: string | null;
-  selectedLoadIndex: number | null;
   selectedSupportNodeId?: string | null;
   selectedRigidGroup?: { nodeId: string; groupIndex: number } | null;
   selectedResultMemberId?: string | null;
   selectedResultReactionNodeId?: string | null;
   hoveredNodeId: string | null;
   hoveredMemberId: string | null;
-  hoveredLoadIndex: number | null;
   hoveredRigidArc: { nodeId: string; groupIndex: number } | null;
   validation: ValidationReport | null;
   liveDraw: LiveDraw | null;
@@ -182,7 +180,6 @@ export function buildScene(input: SceneInput): Primitive[] {
   const { project, camera } = input;
   const primitives: Primitive[] = [];
   const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
-  const memberById = new Map(project.members.map((m) => [m.id, m]));
   const materialById = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
   const sectionById = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
   const dofMap = buildDofMap(project);
@@ -248,7 +245,7 @@ export function buildScene(input: SceneInput): Primitive[] {
         { text: memberLabelText(member, materialById, sectionById), color: LABEL_TEXT_COLOR },
       ];
       const check = checksByMemberId.get(member.id);
-      if (check) labelLines.push(...memberCheckLabelLines(check, project.options));
+      if (check) labelLines.push(...memberCheckLabelLines(check, project.options.units));
       const wrappedLines = wrapColoredLabelLines(labelLines);
       primitives.push(
         text(labelLayout.position, wrappedLines.map((line) => line.text).join("\n"),
@@ -320,18 +317,17 @@ export function buildScene(input: SceneInput): Primitive[] {
 
   // --- supports ------------------------------------------------------------
   const supportSize = px(camera, 11);
-  for (const support of project.supports) {
-    const node = nodeById.get(support.nodeId);
-    if (!node) continue;
+  for (const node of project.nodes) {
+    if (!node.support) continue;
     const supportColor =
-      input.selectedSupportNodeId === support.nodeId || input.selectedNodeId === support.nodeId
+      input.selectedSupportNodeId === node.id || input.selectedNodeId === node.id
         ? COLORS.memberSelected
         : COLORS.support;
-    primitives.push(...supportPrimitives(node, support.kind, supportSize, supportColor));
+    primitives.push(...supportPrimitives(node, node.support, supportSize, supportColor));
   }
 
   // --- loads ---------------------------------------------------------------
-  if (input.showLoads) primitives.push(...buildLoads(input, nodeById, memberById));
+  if (input.showLoads) primitives.push(...buildLoads(input, nodeById));
 
   // --- reactions (always visible with results) ----------------------------
   if (input.results) primitives.push(...buildReactions(input, nodeById));
@@ -463,116 +459,113 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
 function buildLoads(
   input: SceneInput,
   nodeById: Map<string, { x: number; y: number }>,
-  memberById: Map<string, { nodeI: string; nodeJ: string }>,
 ): Primitive[] {
   const { project, camera } = input;
   const primitives: Primitive[] = [];
   const arrowLen = px(camera, 34);
   const head = px(camera, 9);
-  for (let index = 0; index < project.loads.length; index++) {
-    const load = project.loads[index]!;
-    let selected = input.selectedLoadIndex === index;
-    let hovered = input.hoveredLoadIndex === index;
-    if (load.kind === "nodal") {
-      if (input.selectedNodeId === load.nodeId) selected = true;
-      if (input.hoveredNodeId === load.nodeId) hovered = true;
-    } else if (load.kind === "member-udl") {
-      if (input.selectedMemberId === load.memberId) selected = true;
-      if (input.hoveredMemberId === load.memberId) hovered = true;
-    }
+
+  for (const node of project.nodes) {
+    const load = node.load;
+    if (!load) continue;
+    const selected = input.selectedNodeId === node.id;
+    const hovered = input.hoveredNodeId === node.id;
     const color = selected ? COLORS.loadSelected : hovered ? COLORS.loadHover : COLORS.load;
     const labelColor = selected ? "#1d4ed8" : hovered ? "#047857" : "#9f1239";
-    if (load.kind === "nodal") {
-      const node = nodeById.get(load.nodeId);
-      if (!node) continue;
-      const mag = Math.hypot(load.fx, load.fy);
-      if (mag > 0) {
-        const dirx = load.fx / mag;
-        const diry = load.fy / mag;
-        const angleDeg = directionToAngle(load.fx, load.fy);
-        const from = { x: node.x - dirx * arrowLen, y: node.y - diry * arrowLen };
-        primitives.push(...arrowPrimitives(from, node, color, selected ? 3 : 2, head));
-        primitives.push(
-          text(
-            { x: from.x, y: from.y + px(camera, 12) },
-            `${(mag / 1000).toFixed(2)} kN ∠${angleDeg.toFixed(0)}°`,
-            labelColor,
-            { size: 11 },
-          ),
-        );
-      }
-      if (load.mz !== 0) {
-        const r = px(camera, 18);
-        const end = load.mz > 0 ? Math.PI * 1.5 : -Math.PI * 1.5;
-        const strokeWidth = selected ? 3 : 2;
-        primitives.push({ kind: "arc", center: node, radius: r, startAngle: 0, endAngle: end, color, width: strokeWidth });
-        // Arrowhead at the arc end showing the direction of the moment.
-        const direction = load.mz > 0 ? 1 : -1;
-        const tangentAngle = end + direction * (Math.PI / 2);
-        const tip = { x: node.x + r * Math.cos(end), y: node.y + r * Math.sin(end) };
-        const headLength = px(camera, 9);
-        const tail = {
-          x: tip.x - headLength * Math.cos(tangentAngle),
-          y: tip.y - headLength * Math.sin(tangentAngle),
-        };
-        primitives.push(...arrowPrimitives(tail, tip, color, strokeWidth, px(camera, 7)));
-        primitives.push(
-          text({ x: node.x + r * 1.4, y: node.y + r * 0.6 }, `${(load.mz / 1000).toFixed(2)} kN·m`, labelColor, {
-            size: 11,
-          }),
-        );
-      }
-    } else if (load.kind === "member-udl") {
-      const member = memberById.get(load.memberId);
-      if (!member) continue;
-      const a = nodeById.get(member.nodeI);
-      const b = nodeById.get(member.nodeJ);
-      if (!a || !b) continue;
-      const values = memberLoadValues(load);
-      if (!values) continue;
-      const { magnitude, angle: angleDeg, distribution } = values;
-      if (magnitude === 0) continue;
-      const dir = angleToDirection(angleDeg);
-      const offset = px(camera, 24);
-      const samples = 10;
-      const base: Vec2[] = [];
-      const tail: Vec2[] = [];
-      for (let i = 0; i <= samples; i++) {
-        const t = i / samples;
-        const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-        const factor = distributionFactor(distribution, t);
-        base.push(p);
-        tail.push({ x: p.x - dir.x * offset * factor, y: p.y - dir.y * offset * factor });
-      }
-      const polygon = [...base, ...tail.slice().reverse()];
-      const fill: Color = [color[0], color[1], color[2], selected ? 0.22 : 0.12];
-      const outline: Color = [color[0], color[1], color[2], 0.55];
-      primitives.push({ kind: "polygon", points: polygon, color: fill });
-      primitives.push({ kind: "polyline", points: polygon, closed: true, color: outline, width: 1 });
-      const arrowCount = 5;
-      for (let i = 0; i < arrowCount; i++) {
-        const t = (i + 0.5) / arrowCount;
-        const factor = distributionFactor(distribution, t);
-        if (factor <= 1e-6) continue;
-        const basePt = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-        const from = {
-          x: basePt.x - dir.x * offset * factor,
-          y: basePt.y - dir.y * offset * factor,
-        };
-        primitives.push(...arrowPrimitives(from, basePt, color, selected ? 2 : 1.5, px(camera, 7)));
-      }
-      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const mag = Math.hypot(load.fx, load.fy);
+    if (mag > 0) {
+      const dirx = load.fx / mag;
+      const diry = load.fy / mag;
+      const angleDeg = directionToAngle(load.fx, load.fy);
+      const from = { x: node.x - dirx * arrowLen, y: node.y - diry * arrowLen };
+      primitives.push(...arrowPrimitives(from, node, color, selected ? 3 : 2, head));
       primitives.push(
         text(
-          { x: mid.x - dir.x * offset * 1.4, y: mid.y - dir.y * offset * 1.4 },
-          `${(magnitude / 1000).toFixed(2)} kN/m ∠${angleDeg.toFixed(0)}°` +
-            (distribution !== "uniform" ? ` (${distribution})` : ""),
+          { x: from.x, y: from.y + px(camera, 12) },
+          `${(mag / 1000).toFixed(2)} kN ∠${angleDeg.toFixed(0)}°`,
           labelColor,
           { size: 11 },
         ),
       );
     }
+    if (load.mz !== 0) {
+      const r = px(camera, 18);
+      const end = load.mz > 0 ? Math.PI * 1.5 : -Math.PI * 1.5;
+      const strokeWidth = selected ? 3 : 2;
+      primitives.push({ kind: "arc", center: node, radius: r, startAngle: 0, endAngle: end, color, width: strokeWidth });
+      // Arrowhead at the arc end showing the direction of the moment.
+      const direction = load.mz > 0 ? 1 : -1;
+      const tangentAngle = end + direction * (Math.PI / 2);
+      const tip = { x: node.x + r * Math.cos(end), y: node.y + r * Math.sin(end) };
+      const headLength = px(camera, 9);
+      const tail = {
+        x: tip.x - headLength * Math.cos(tangentAngle),
+        y: tip.y - headLength * Math.sin(tangentAngle),
+      };
+      primitives.push(...arrowPrimitives(tail, tip, color, strokeWidth, px(camera, 7)));
+      primitives.push(
+        text({ x: node.x + r * 1.4, y: node.y + r * 0.6 }, `${(load.mz / 1000).toFixed(2)} kN·m`, labelColor, {
+          size: 11,
+        }),
+      );
+    }
   }
+
+  for (const member of project.members) {
+    const load = member.load;
+    if (!load) continue;
+    const a = nodeById.get(member.nodeI);
+    const b = nodeById.get(member.nodeJ);
+    if (!a || !b) continue;
+    const selected = input.selectedMemberId === member.id;
+    const hovered = input.hoveredMemberId === member.id;
+    const color = selected ? COLORS.loadSelected : hovered ? COLORS.loadHover : COLORS.load;
+    const labelColor = selected ? "#1d4ed8" : hovered ? "#047857" : "#9f1239";
+    const values = memberLoadValues(load);
+    if (!values) continue;
+    const { magnitude, angle: angleDeg, distribution } = values;
+    if (magnitude === 0) continue;
+    const dir = angleToDirection(angleDeg);
+    const offset = px(camera, 24);
+    const samples = 10;
+    const base: Vec2[] = [];
+    const tail: Vec2[] = [];
+    for (let i = 0; i <= samples; i++) {
+      const t = i / samples;
+      const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      const factor = distributionFactor(distribution, t);
+      base.push(p);
+      tail.push({ x: p.x - dir.x * offset * factor, y: p.y - dir.y * offset * factor });
+    }
+    const polygon = [...base, ...tail.slice().reverse()];
+    const fill: Color = [color[0], color[1], color[2], selected ? 0.22 : 0.12];
+    const outline: Color = [color[0], color[1], color[2], 0.55];
+    primitives.push({ kind: "polygon", points: polygon, color: fill });
+    primitives.push({ kind: "polyline", points: polygon, closed: true, color: outline, width: 1 });
+    const arrowCount = 5;
+    for (let i = 0; i < arrowCount; i++) {
+      const t = (i + 0.5) / arrowCount;
+      const factor = distributionFactor(distribution, t);
+      if (factor <= 1e-6) continue;
+      const basePt = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      const from = {
+        x: basePt.x - dir.x * offset * factor,
+        y: basePt.y - dir.y * offset * factor,
+      };
+      primitives.push(...arrowPrimitives(from, basePt, color, selected ? 2 : 1.5, px(camera, 7)));
+    }
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    primitives.push(
+      text(
+        { x: mid.x - dir.x * offset * 1.4, y: mid.y - dir.y * offset * 1.4 },
+        `${(magnitude / 1000).toFixed(2)} kN/m ∠${angleDeg.toFixed(0)}°` +
+          (distribution !== "uniform" ? ` (${distribution})` : ""),
+        labelColor,
+        { size: 11 },
+      ),
+    );
+  }
+
   return primitives;
 }
 

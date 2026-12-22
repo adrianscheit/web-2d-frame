@@ -66,7 +66,7 @@ describe("validateProject", () => {
 
   test("warns about non-incident members in rigid groups", () => {
     const p = simplySupportedBeam(4);
-    p.rigidGroups.push({ nodeId: "n1", groups: [["ghost-member"]] });
+    p.nodes.find((n) => n.id === "n1")!.rigidGroups = [["ghost-member"]];
     const report = validateProject(p);
     expect(report.warnings.some((w) => w.code === "rigid-group-non-incident")).toBe(true);
   });

@@ -6,7 +6,7 @@
  * one rotational DOF (rigidly connected), while separate groups rotate
  * independently (a hinge between groups).
  *
- * If a node has no explicit `RigidGroup`, all incident member ends share one
+ * If a node has no explicit `rigidGroups`, all incident member ends share one
  * rotational DOF (rigid connection by default).
  */
 import type { Project } from "../core/model/types.ts";
@@ -68,7 +68,10 @@ export function buildDofMap(project: Project): DofMap {
     });
   }
 
-  const rigidGroupByNode = new Map(project.rigidGroups.map((rg) => [rg.nodeId, rg.groups]));
+  const rigidGroupByNode = new Map<string, string[][]>();
+  for (const node of project.nodes) {
+    if (node.rigidGroups) rigidGroupByNode.set(node.id, node.rigidGroups);
+  }
 
   const rotDofByEnd = new Map<string, number>();
   const rotDofsByNode = new Map<string, number[]>();
@@ -122,17 +125,19 @@ export function buildDofMap(project: Project): DofMap {
   }
 
   const constrained = new Set<number>();
-  for (const support of project.supports) {
-    const dofs = nodeDofs.get(support.nodeId);
+  for (const node of project.nodes) {
+    const support = node.support;
+    if (!support) continue;
+    const dofs = nodeDofs.get(node.id);
     if (!dofs) continue;
-    if (support.kind === "pin" || support.kind === "fixed") {
+    if (support === "pin" || support === "fixed") {
       constrained.add(dofs.ux);
       constrained.add(dofs.uy);
-    } else if (support.kind === "roller") {
+    } else if (support === "roller") {
       constrained.add(dofs.uy);
     }
-    if (support.kind === "fixed") {
-      for (const rot of rotDofsByNode.get(support.nodeId) ?? []) constrained.add(rot);
+    if (support === "fixed") {
+      for (const rot of rotDofsByNode.get(node.id) ?? []) constrained.add(rot);
     }
   }
 
