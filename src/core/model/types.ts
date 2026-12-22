@@ -41,13 +41,24 @@ export interface RigidGroup {
 
 export type LoadKind = "nodal" | "member-udl" | "self-weight";
 
-export type MemberLoadDistribution = "uniform" | "linear" | "triangular";
+export type MemberLoadDistribution =
+  | "uniform"
+  | "triangular-start"
+  | "triangular-end"
+  | "triangular-symmetric";
 
 /** Distribution shape factor along t ∈ [0, 1] from node I to node J. */
 export function distributionFactor(distribution: MemberLoadDistribution, t: number): number {
-  if (distribution === "linear") return 1 - t;
-  if (distribution === "triangular") return t;
-  return 1;
+  switch (distribution) {
+    case "triangular-start":
+      return 1 - t;
+    case "triangular-end":
+      return t;
+    case "triangular-symmetric":
+      return 1 - Math.abs(2 * t - 1);
+    default:
+      return 1;
+  }
 }
 
 /** Default load direction: downward from the top (angle = -90° from +X). */

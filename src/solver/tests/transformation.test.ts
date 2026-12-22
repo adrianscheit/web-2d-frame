@@ -7,6 +7,7 @@ import {
 } from "../transformation.ts";
 import { localElementStiffness } from "../element-stiffness.ts";
 import { udlLocalComponents, localEquivalentLoads, selfWeightQy } from "../loads.ts";
+import { distributionFactor } from "../../core/model/types.ts";
 import { solveLinearSystem, SingularMatrixError } from "../linear-system.ts";
 
 describe("elementGeometry", () => {
@@ -91,6 +92,34 @@ describe("loads", () => {
 
   test("self-weight is downward", () => {
     expect(selfWeightQy(7850, 0.01, 9.81)).toBeCloseTo(-7850 * 0.01 * 9.81, 9);
+  });
+});
+
+describe("distributionFactor", () => {
+  test("uniform is constant along the member", () => {
+    expect(distributionFactor("uniform", 0)).toBe(1);
+    expect(distributionFactor("uniform", 0.5)).toBe(1);
+    expect(distributionFactor("uniform", 1)).toBe(1);
+  });
+
+  test("single-side triangular decays from start to end", () => {
+    expect(distributionFactor("triangular-start", 0)).toBe(1);
+    expect(distributionFactor("triangular-start", 0.5)).toBeCloseTo(0.5, 12);
+    expect(distributionFactor("triangular-start", 1)).toBe(0);
+  });
+
+  test("reversed single-side triangular grows to end", () => {
+    expect(distributionFactor("triangular-end", 0)).toBe(0);
+    expect(distributionFactor("triangular-end", 0.5)).toBeCloseTo(0.5, 12);
+    expect(distributionFactor("triangular-end", 1)).toBe(1);
+  });
+
+  test("symmetric triangular peaks at mid-span", () => {
+    expect(distributionFactor("triangular-symmetric", 0)).toBeCloseTo(0, 12);
+    expect(distributionFactor("triangular-symmetric", 0.25)).toBeCloseTo(0.5, 12);
+    expect(distributionFactor("triangular-symmetric", 0.5)).toBe(1);
+    expect(distributionFactor("triangular-symmetric", 0.75)).toBeCloseTo(0.5, 12);
+    expect(distributionFactor("triangular-symmetric", 1)).toBeCloseTo(0, 12);
   });
 });
 

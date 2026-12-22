@@ -10,6 +10,7 @@ import {
   type Load,
   type Material,
   type Member,
+  type MemberLoadDistribution,
   type Node,
   type Project,
   type ProjectOptions,
@@ -189,6 +190,20 @@ function parseRigidGroups(value: Json, path: string): RigidGroup[] {
   });
 }
 
+const MEMBER_LOAD_DISTRIBUTIONS = [
+  "uniform",
+  "triangular-start",
+  "triangular-end",
+  "triangular-symmetric",
+] as const;
+
+/** Parse a load distribution, mapping legacy names ("linear" / "triangular"). */
+function parseDistribution(value: Json, path: string): MemberLoadDistribution {
+  if (value === "linear") return "triangular-start";
+  if (value === "triangular") return "triangular-end";
+  return oneOf(value, path, MEMBER_LOAD_DISTRIBUTIONS);
+}
+
 function parseLoads(value: Json, path: string): Load[] {
   return array(value, path, LIMITS.maxLoads).map((raw, i) => {
     const p = `${path}[${i}]`;
@@ -211,11 +226,7 @@ function parseLoads(value: Json, path: string): Load[] {
     if (obj.q !== undefined && obj.q !== null) udl.q = number(obj.q, `${p}.q`);
     if (obj.angle !== undefined && obj.angle !== null) udl.angle = number(obj.angle, `${p}.angle`);
     if (obj.distribution !== undefined && obj.distribution !== null) {
-      udl.distribution = oneOf(obj.distribution, `${p}.distribution`, [
-        "uniform",
-        "linear",
-        "triangular",
-      ] as const);
+      udl.distribution = parseDistribution(obj.distribution, `${p}.distribution`);
     }
     return udl;
   });

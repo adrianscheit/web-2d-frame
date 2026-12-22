@@ -22,6 +22,7 @@ import {
   type MemberLoadValues,
 } from "../core/model/editing.ts";
 import { button, el, field, numberInput, select } from "./dom.ts";
+import { MEMBER_LOAD_DISTRIBUTION_OPTIONS } from "./load-distributions.ts";
 import {
   distributedUnitLabel,
   forceUnitLabel,
@@ -112,11 +113,7 @@ function distributionSelect(
   prop: string,
 ): HTMLSelectElement {
   return select<MemberLoadDistribution>(
-    [
-      { value: "uniform", label: "Uniform (normal)" },
-      { value: "linear", label: "Linear (q at start → 0)" },
-      { value: "triangular", label: "Triangular (0 → q at end)" },
-    ],
+    MEMBER_LOAD_DISTRIBUTION_OPTIONS,
     value,
     onChange,
     { "data-prop": prop },

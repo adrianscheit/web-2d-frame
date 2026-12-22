@@ -3,6 +3,7 @@ import type { MemberLoadDistribution, Project } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
 import { el, field, modalActions, numberInput, select } from "./dom.ts";
 import { alertDialog, type ModalHost } from "./modal.ts";
+import { MEMBER_LOAD_DISTRIBUTION_OPTIONS } from "./load-distributions.ts";
 import {
   distributedUnitLabel,
   forceUnitLabel,
@@ -95,11 +96,7 @@ export function openMemberLoadDialog(
     });
     const angleInput = numberInput(existing.angleDeg, { "data-prop": "member-load-angle" });
     const distributionSelect = select<MemberLoadDistribution>(
-      [
-        { value: "uniform", label: "Uniform (normal)" },
-        { value: "linear", label: "Linear (q at start → 0)" },
-        { value: "triangular", label: "Triangular (0 → q at end)" },
-      ],
+      MEMBER_LOAD_DISTRIBUTION_OPTIONS,
       existing.distribution,
       () => {},
       { "data-prop": "member-load-distribution" },

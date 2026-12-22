@@ -260,12 +260,12 @@ describe("setMemberUdl", () => {
 
   test("sets a member load model with angle and distribution", () => {
     const p = simplySupportedBeam(4);
-    setMemberLoad(p, "m1", { magnitude: 10000, angle: -90, distribution: "triangular" });
+    setMemberLoad(p, "m1", { magnitude: 10000, angle: -90, distribution: "triangular-end" });
     expect(p.loads).toHaveLength(1);
     expect(memberLoadValues(p.loads[0]!)).toEqual({
       magnitude: 10000,
       angle: -90,
-      distribution: "triangular",
+      distribution: "triangular-end",
     });
     expect(p.loads[0]).toMatchObject({ kind: "member-udl", qy: -10000, q: 10000, angle: -90 });
   });

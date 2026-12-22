@@ -113,4 +113,25 @@ describe("schema", () => {
     expect((parsed as unknown as { families?: unknown }).families).toBeUndefined();
     expect(parsed.sectionTypes[0]?.shape).toBe("I");
   });
+
+  test("migrates legacy member load distribution names", () => {
+    const parsed = parseProject({
+      loads: [
+        { kind: "member-udl", memberId: "M1", qy: -1000, q: 1000, angle: -90, distribution: "linear" },
+        { kind: "member-udl", memberId: "M2", qy: -1000, q: 1000, angle: -90, distribution: "triangular" },
+        {
+          kind: "member-udl",
+          memberId: "M3",
+          qy: -1000,
+          q: 1000,
+          angle: -90,
+          distribution: "triangular-symmetric",
+        },
+      ],
+    });
+    const distributions = parsed.loads.map((load) =>
+      load.kind === "member-udl" ? load.distribution : null,
+    );
+    expect(distributions).toEqual(["triangular-start", "triangular-end", "triangular-symmetric"]);
+  });
 });
