@@ -58,7 +58,7 @@ src/
 
 * **Simplified Ribbon menu** (MS Word/Outlook style):
   * **File:** New, Load, Save, **Project Options** (display units, gravity constant $g$, and self-weight toggle — enabled by default and saved per project), separate **Materials** and **Sections** library dialogs.
-  * **Draw / Edit:** Select/Pan (nodes draggable by default), Members, Properties (Material + Section defaults, connected members with editable angles at nodes, read-only rigid-group angles, rigid-group editing), Support, Loads (nodal and member loads with angle/distribution), history, view. Grid/labels/loads are always shown; Esc returns to Select.
+  * **Draw / Edit:** implicit Select default (nodes draggable by default; pan via middle mouse/Space/two-finger touch), Members (drag or click-click with live preview), Properties (Material + Section defaults, connected members with editable angles at nodes, read-only rigid-group angles, rigid-group editing), Support (existing nodes only), Loads (nodal on nodes and member loads on members, with angle/distribution), history, view. Grid/labels/loads are always shown; Esc cancels and returns to Select; invalid clicks in a tool are ignored.
   * **Solver:** Run solver and progress modal.
   * **Results:** Deformed shape, reactions, $N/T/M$ diagrams, indicative checks.
 * **Mode separation:** When viewing **Results** (under the Solver/Results tab), members, nodes, and loads **cannot** be edited.

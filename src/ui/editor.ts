@@ -101,6 +101,8 @@ export class Editor {
     canSelectResult: boolean;
   } | null = null;
   private drawStart: editing.Point | null = null;
+  /** True after the first click of click-click member drawing (awaiting end point). */
+  private memberPendingClick = false;
   private dragNode: {
     nodeId: string;
     original: { x: number; y: number };
@@ -404,26 +406,43 @@ export class Editor {
         this.requestRender();
         return;
       }
-      this.setSelection(null, null);
-      this.setTool("select");
-      this.host.onStatus("Select tool");
+      this.host.onStatus("Click a node or member to delete. Press Esc to return to Select.");
       return;
     }
 
     if (this.tool === "member") {
-      const start = this.snapPoint(world);
-      this.drawStart = start;
-      this.liveDraw = { from: start, to: start, length: 0, angleDeg: 0, nearestDistance: 0 };
+      const point = this.snapPoint(world);
+      if (this.memberPendingClick && this.drawStart) {
+        // Second click of click-click member drawing: finish the member.
+        const start = this.drawStart;
+        if (editing.distance(start, point) <= this.tolerance(6)) {
+          this.host.onStatus("Click a different point to finish the member. Esc cancels.");
+          return;
+        }
+        this.drawStart = null;
+        this.memberPendingClick = false;
+        this.liveDraw = null;
+        this.addMemberBetweenPoints(start, point);
+        this.host.onStatus("Member drawn. Click the end point to draw another member. Esc returns to Select.");
+        this.requestRender();
+        return;
+      }
+      this.drawStart = point;
+      this.memberPendingClick = false;
+      this.liveDraw = { from: point, to: point, length: 0, angleDeg: 0, nearestDistance: 0 };
       this.canvas.setPointerCapture(event.pointerId);
       return;
     }
 
     if (this.tool === "support") {
-      const point = this.snapPoint(world);
+      // Supports can only be placed on existing nodes.
+      const node = hitNode(project, world, this.camera, 16);
+      if (!node) {
+        this.host.onStatus("Click a node to place a support. Press Esc to return to Select.");
+        return;
+      }
       const kind = this.host.getSupportKind();
-      const tolerance = this.tolerance(12);
       this.host.mutate((p) => {
-        const node = editing.ensureNodeAt(p, point, tolerance);
         p.supports = p.supports.filter((s) => s.nodeId !== node.id);
         p.supports.push({ nodeId: node.id, kind });
       });
@@ -606,28 +625,36 @@ export class Editor {
       return;
     }
     if (this.drawStart) {
+      if (this.memberPendingClick) return;
       const start = this.drawStart;
-      this.drawStart = null;
-      this.liveDraw = null;
       const world = this.worldPoint(event);
       const end = this.snapPoint(world);
       if (editing.distance(start, end) > this.tolerance(6)) {
-        const materialId = this.host.getMaterialId();
-        const sectionTypeId = this.host.getSectionTypeId();
-        const tolerance = this.tolerance(12);
-        this.host.mutate((p) => {
-          editing.addMemberBetween(p, start, end, materialId, sectionTypeId, tolerance);
-        });
+        this.drawStart = null;
+        this.memberPendingClick = false;
+        this.liveDraw = null;
+        this.addMemberBetweenPoints(start, end);
       } else {
-        // A simple click (no drag) cancels the Member tool and behaves like Select.
-        this.setTool("select");
-        const target = this.hitModelTarget(this.host.getProject(), world);
-        this.setSelection(target.nodeId, target.memberId);
+        // Simple click: keep the start point and wait for the second click.
+        this.memberPendingClick = true;
+        this.liveDraw = { from: start, to: start, length: 0, angleDeg: 0, nearestDistance: 0 };
+        this.host.onStatus(
+          "Member: click the end point to finish. Esc cancels and returns to Select.",
+        );
       }
       this.requestRender();
       return;
     }
   };
+
+  private addMemberBetweenPoints(start: editing.Point, end: editing.Point): void {
+    const materialId = this.host.getMaterialId();
+    const sectionTypeId = this.host.getSectionTypeId();
+    const tolerance = this.tolerance(12);
+    this.host.mutate((p) => {
+      editing.addMemberBetween(p, start, end, materialId, sectionTypeId, tolerance);
+    });
+  }
 
 
   private onPointerLeave = () => {
@@ -700,12 +727,11 @@ export class Editor {
       this.dragNode = null;
       this.dragSupport = null;
       this.panState = null;
+      this.drawStart = null;
+      this.memberPendingClick = false;
+      this.liveDraw = null;
       const defaultTool: Tool = this.readOnly ? "pan" : "select";
       if (this.tool !== defaultTool) this.setTool(defaultTool);
-      else {
-        this.drawStart = null;
-        this.liveDraw = null;
-      }
       this.setSelection(null, null);
       this.host.onStatus(defaultTool === "pan" ? "Pan tool" : "Select tool");
       return;
@@ -744,6 +770,7 @@ export class Editor {
   setTool(tool: Tool): void {
     this.tool = tool;
     this.drawStart = null;
+    this.memberPendingClick = false;
     this.liveDraw = null;
     this.canvas.style.cursor = tool === "pan" ? "grab" : "default";
     this.host.onToolChanged(tool);

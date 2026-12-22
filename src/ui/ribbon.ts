@@ -175,30 +175,13 @@ export function renderRibbon(
 
     container.append(
       group(
-        "Select & Pan",
-        toolButton(
-          "🖱️ Select",
-          "select",
-          state,
-          callbacks,
-          "Select nodes or members and drag nodes to move them. Clicking a support or nodal load selects its node; clicking a member load selects its member. Snapping to the grid and existing vertices is always on. Esc returns to Select.",
-        ),
-        toolButton(
-          "✋ Pan",
-          "pan",
-          state,
-          callbacks,
-          "Pan the canvas by dragging. Middle mouse button or holding Space also pans.",
-        ),
-      ),
-      group(
         "Beam / Member",
         toolButton(
           "📏 Member",
           "member",
           state,
           callbacks,
-          "Draw a member by dragging from one point to another. Connecting mid-span splits existing members.",
+          "Draw a member by dragging from one point to another, or click the start point and then click the end point. Connecting mid-span splits existing members. Esc cancels and returns to Select.",
         ),
         el(
           "label",
@@ -220,7 +203,7 @@ export function renderRibbon(
           "support",
           state,
           callbacks,
-          "Place a support at a node or along a member. Select a support to change its type in Properties.",
+          "Place a support at an existing node. Select a support to change its type in Properties.",
         ),
         el(
           "label",
@@ -254,7 +237,7 @@ export function renderRibbon(
           "delete",
           state,
           callbacks,
-          "Deletes a node or member. If something is selected it is deleted immediately; otherwise click nodes or members in the viewport to delete them. Click empty space or press Esc to return to Select.",
+          "Deletes a node or member. If something is selected it is deleted immediately; otherwise click nodes or members in the viewport to delete them. Press Esc to return to Select.",
         ),
       ),
     );

@@ -932,6 +932,12 @@ const ribbonCallbacks: RibbonCallbacks = {
   onSave: () => saveProject(),
   onProjectOptions: () => void projectOptions(),
   onToolChange: (tool) => {
+    // Clicking the already-active function again returns to the default Select tool.
+    if (tool === editor.tool) {
+      editor.setTool("select");
+      setStatus("Select tool");
+      return;
+    }
     if (tool === "delete") {
       if (editor.selectedNodeId || editor.selectedMemberId) {
         // Delete the current selection immediately without activating Delete mode.
@@ -939,7 +945,7 @@ const ribbonCallbacks: RibbonCallbacks = {
         return;
       }
       editor.setTool("delete");
-      setStatus("Delete: click a node or member to remove it. Click empty space or press Esc to return to Select.");
+      setStatus("Delete: click a node or member to remove it. Press Esc to return to Select.");
       return;
     }
     if (tool === "member-load" && editor.selectedMemberId) {

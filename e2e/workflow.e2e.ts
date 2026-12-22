@@ -141,7 +141,6 @@ test("draw → support → load → solve → results workflow", async ({ page }
 
   // Editing with existing results asks for confirmation.
   await page.locator('[data-tab="draw"]').click();
-  await page.locator('[data-tool="select"]').click();
   await page.mouse.click(cx, cy);
   await page.keyboard.press("Delete");
   const confirmModal = page.locator(".modal");
@@ -257,8 +256,9 @@ test("context menu, Draw/Edit selection and undo/redo", async ({ page }) => {
   await expect(menu).toBeHidden();
   await expect(page.locator("#status-bar")).toContainText("1 supports");
 
-  // Draw/Edit tab contains the Select tool and undo/redo buttons (no separate Move Node tool).
-  await expect(page.locator('[data-tool="select"]')).toBeVisible();
+  // Select is the implicit default tool (no ribbon button); no separate Move Node tool.
+  await expect(page.locator('[data-tool="select"]')).toHaveCount(0);
+  await expect(page.locator('[data-tool="pan"]')).toHaveCount(0);
   await expect(page.locator('[data-tool="move"]')).toHaveCount(0);
   await page.locator('[data-action="undo"]').click();
   await expect(page.locator("#status-bar")).toContainText("0 supports");
@@ -285,7 +285,9 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(page.locator(".modal")).toBeHidden();
 
   await page.locator('[data-tab="draw"]').click();
-  await expect(ribbon).toContainText("Select & Pan");
+  await expect(ribbon).not.toContainText("Select & Pan");
+  await expect(ribbon.locator('[data-tool="select"]')).toHaveCount(0);
+  await expect(ribbon.locator('[data-tool="pan"]')).toHaveCount(0);
   await expect(ribbon).toContainText("Beam / Member");
   await expect(ribbon.locator('[data-prop="ribbon-default-material"]')).toBeVisible();
   await expect(ribbon.locator('[data-prop="ribbon-default-section"]')).toBeVisible();
@@ -315,11 +317,13 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(page.locator("#properties-panel")).toBeHidden();
   await expect(page.locator('[data-tab="solver"]')).toHaveCount(0);
 
-  // Esc cancels the active tool and returns to Select.
+  // Esc cancels the active tool and returns to the implicit Select tool.
   await page.locator('[data-tool="member"]').click();
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
-  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator('[data-tool="select"]')).toHaveCount(0);
+  await expect(page.locator("#status-bar")).toContainText("Select tool");
 });
 
 test("member label selection, node drag, support editing and rigid group properties", async ({ page }) => {
@@ -346,7 +350,7 @@ test("member label selection, node drag, support editing and rigid group propert
 
   const panel = page.locator("#properties-panel");
   // Member material/section label above the midpoint selects the member.
-  await page.locator('[data-tool="select"]').click();
+  await page.keyboard.press("Escape"); // return to the default Select tool
   await page.mouse.click(cx, cy - 12);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
   await expect(panel).not.toContainText(/\bM1\b|\bN1\b/);
@@ -387,7 +391,7 @@ test("member label selection, node drag, support editing and rigid group propert
   await page.locator('[data-tool="support"]').click();
   await page.mouse.click(cx - 160, cy - 40);
   await expect(page.locator("#status-bar")).toContainText("1 supports");
-  await page.locator('[data-tool="select"]').click();
+  await page.keyboard.press("Escape");
   await page.mouse.click(cx - 160, cy - 40 + 16);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
   await panel.locator('[data-prop="support-kind"]').selectOption("fixed");
@@ -416,7 +420,7 @@ test("node properties list connected members with editable angles; rigid group a
   await page.mouse.up();
 
   // Select the shared node.
-  await page.locator('[data-tool="select"]').click();
+  await page.keyboard.press("Escape");
   await page.mouse.click(cx + 160 - 12, cy - 12);
   const panel = page.locator("#properties-panel");
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
@@ -447,7 +451,7 @@ test("node properties list connected members with editable angles; rigid group a
   await expect(panel.locator('[data-action="rigid-create-group"]')).toBeVisible();
 });
 
-test("Member tool simple click returns to Select and selects the clicked target", async ({ page }) => {
+test("Member tool supports click-click drawing and Esc cancels", async ({ page }) => {
   await page.goto("/");
   await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
@@ -457,7 +461,59 @@ test("Member tool simple click returns to Select and selects the clicked target"
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
 
-  // Draw a horizontal member first.
+  const panel = page.locator("#properties-panel");
+
+  // First click sets the start point; nothing is drawn yet.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.click(cx - 160, cy);
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#status-bar")).toContainText("0 nodes · 0 members");
+  await page.mouse.move(cx, cy, { steps: 3 });
+  await expect(page.locator("#status-bar")).toContainText("0 nodes · 0 members");
+
+  // Second click sets the end point and draws the member between the two clicks.
+  await page.mouse.click(cx + 160, cy);
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
+
+  // Starting a second member and pressing Esc cancels it without drawing.
+  await page.mouse.click(cx, cy - 120);
+  await page.mouse.move(cx, cy + 120, { steps: 3 });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
+
+  // Esc returned to the default Select tool, so clicking the member selects it.
+  await page.mouse.click(cx, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+});
+
+test("clicking the active function again returns to Select", async ({ page }) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="draw"]').click();
+
+  for (const tool of ["member", "support", "nodal-load", "member-load", "delete"]) {
+    const button = page.locator(`[data-tool="${tool}"]`);
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator("#status-bar")).toContainText("Select tool");
+  }
+});
+
+test("Support tool only places supports on existing nodes", async ({ page }) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // Draw a member first.
   await page.locator('[data-tool="member"]').click();
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
@@ -465,27 +521,15 @@ test("Member tool simple click returns to Select and selects the clicked target"
   await page.mouse.up();
   await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
 
-  const panel = page.locator("#properties-panel");
-
-  // Click a member (no drag) with the Member tool → returns to Select, selects member.
-  await page.locator('[data-tool="member"]').click();
-  await page.mouse.click(cx, cy);
-  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
-  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
-  await expect(page.locator("#status-bar")).toContainText("1 members");
-
-  // Click a node (no drag) with the Member tool → returns to Select, selects node.
-  await page.locator('[data-tool="member"]').click();
-  await page.mouse.click(cx - 160, cy);
-  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
-  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
-
-  // Click empty space (no drag) with the Member tool → returns to Select, clears selection.
-  await page.locator('[data-tool="member"]').click();
+  // Clicking empty space with the Support tool is invalid: no node or support is created.
+  await page.locator('[data-tool="support"]').click();
   await page.mouse.click(cx + 260, cy - 140);
-  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
-  await expect(panel).toBeHidden();
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members · 0 supports");
+  await expect(page.locator('[data-tool="support"]')).toHaveAttribute("aria-pressed", "true");
+
+  // Clicking an existing node places the support.
+  await page.mouse.click(cx - 160, cy);
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members · 1 supports");
 });
 
 test("Delete tool deletes immediately and selection is limited to Draw/Edit", async ({ page }) => {
@@ -511,7 +555,7 @@ test("Delete tool deletes immediately and selection is limited to Draw/Edit", as
   await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
 
   // Nodes/members cannot be selected in the File tab.
-  await page.locator('[data-tool="select"]').click();
+  await page.keyboard.press("Escape");
   await page.mouse.click(cx, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
   await page.locator('[data-tab="file"]').click();
@@ -521,12 +565,11 @@ test("Delete tool deletes immediately and selection is limited to Draw/Edit", as
 
   // Delete with a selection removes it immediately and does not activate Delete mode.
   await page.locator('[data-tab="draw"]').click();
-  await page.locator('[data-tool="select"]').click();
   await page.mouse.click(cx, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
   await page.locator("#ribbon-panel").getByRole("button", { name: /Delete/ }).click();
   await expect(page.locator("#status-bar")).toContainText("0 nodes · 0 members");
-  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-tool="select"]')).toHaveCount(0);
   await expect(page.locator('[data-tool="delete"]')).toHaveAttribute("aria-pressed", "false");
 
   // With nothing selected, Delete becomes an operation: clicking a member deletes it.
@@ -537,10 +580,13 @@ test("Delete tool deletes immediately and selection is limited to Draw/Edit", as
   await page.mouse.click(cx, cy);
   await expect(page.locator("#status-bar")).toContainText("0 nodes · 0 members");
 
-  // Clicking empty space returns to Select.
+  // Clicking empty space is an invalid target for Delete: stay in Delete mode.
   await page.mouse.click(cx + 260, cy - 140);
-  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-tool="delete"]')).toHaveAttribute("aria-pressed", "true");
+  // Esc returns to the default Select tool.
+  await page.keyboard.press("Escape");
   await expect(page.locator('[data-tool="delete"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#status-bar")).toContainText("Select tool");
 });
 
 test("properties panel, load selection and movable support", async ({ page }) => {
@@ -563,7 +609,7 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 5 });
   await page.mouse.up();
-  await page.locator('[data-tool="select"]').click();
+  await page.keyboard.press("Escape");
   await page.mouse.click(cx, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
   await expect(panel.locator('[data-prop="member-material"]')).toHaveValue("steel-S235");
@@ -580,7 +626,7 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await loadModal.getByRole("button", { name: /Save load/ }).click();
   await expect(loadModal).toBeHidden();
 
-  await page.locator('[data-tool="select"]').click();
+  // Opening the load dialog from a selected member leaves the default Select tool active.
   await page.mouse.click(cx, cy - 12); // inside the transparent UDL rectangle selects the member
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
   await expect(panel.locator('[data-prop="member-load-magnitude"]')).toHaveValue("10");
@@ -597,7 +643,7 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await page.locator('[data-tool="support"]').click();
   await page.mouse.click(cx - 160, cy);
   await expect(page.locator("#status-bar")).toContainText("1 supports");
-  await page.locator('[data-tool="select"]').click();
+  await page.keyboard.press("Escape");
   await page.mouse.move(cx - 160, cy + 20); // support symbol below the left node
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 8 });
