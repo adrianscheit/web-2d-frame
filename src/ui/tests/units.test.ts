@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   formatForce,
   formatLength,
+  formatMass,
   formatMoment,
   fromDisplayForce,
   fromDisplayLength,
@@ -37,5 +38,6 @@ describe("units (presentation layer)", () => {
     expect(formatLength(1, "mm")).toBe("1000.000 mm");
     expect(formatForce(1500, "kN")).toBe("1.50 kN");
     expect(formatMoment(20000, "kN")).toBe("20.00 kN·m");
+    expect(formatMass(135.405)).toBe("135.41 kg");
   });
 });

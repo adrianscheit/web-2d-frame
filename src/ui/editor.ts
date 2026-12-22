@@ -98,6 +98,8 @@ export class Editor {
     startY: number;
     moved: boolean;
     canSelectResult: boolean;
+    /** Select-mode pan: a stationary click clears the current selection. */
+    clearSelectionIfClick: boolean;
   } | null = null;
   private drawStart: editing.Point | null = null;
   /** True after the first click of click-click member drawing (awaiting end point). */
@@ -292,6 +294,24 @@ export class Editor {
     this.requestRender();
   }
 
+  /**
+   * Start a Select-mode pan gesture on a non-member/node target. Dragging pans
+   * the view; a stationary click either clears the selection (empty canvas) or
+   * keeps the target that was selected on pointer down (loads / rigid arcs).
+   */
+  private beginSelectPan(event: PointerEvent, clearSelectionIfClick = true): void {
+    this.panState = {
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      canSelectResult: false,
+      clearSelectionIfClick,
+    };
+    this.canvas.setPointerCapture(event.pointerId);
+  }
+
   private onPointerDown = (event: PointerEvent) => {
     const world = this.worldPoint(event);
     if (event.button === 1 || this.tool === "pan" || this.spaceDown) {
@@ -303,6 +323,7 @@ export class Editor {
         moved: false,
         canSelectResult:
           this.resultsMode && this.tool === "pan" && event.button === 0 && !this.spaceDown,
+        clearSelectionIfClick: false,
       };
       this.canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
@@ -362,11 +383,15 @@ export class Editor {
           // Clicking a member load selects its member.
           this.setSelection(null, target.memberId);
         }
+        // Loads are not member/node drag targets: dragging pans the view.
+        this.beginSelectPan(event, false);
         return;
       }
       const arc = hitRigidArc(project, world, this.camera, 6);
       if (arc) {
         this.setSelection(arc.nodeId, null);
+        // Rigid-group arcs are not member/node drag targets: dragging pans.
+        this.beginSelectPan(event, false);
         return;
       }
       const member = hitMember(project, world, this.camera, 8);
@@ -374,7 +399,9 @@ export class Editor {
         this.setSelection(null, member.member.id);
         return;
       }
-      this.setSelection(null, null);
+      // Dragging empty canvas in Select mode pans the view; a stationary click
+      // (no drag) clears the current selection on pointer up.
+      this.beginSelectPan(event);
       return;
     }
 
@@ -597,6 +624,8 @@ export class Editor {
       this.panState = null;
       if (pan.canSelectResult && !pan.moved) {
         this.selectResultAt(this.worldPoint(event));
+      } else if (pan.clearSelectionIfClick && !pan.moved) {
+        this.setSelection(null, null);
       }
       return;
     }

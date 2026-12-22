@@ -28,6 +28,7 @@ import {
   distributedUnitLabel,
   forceUnitLabel,
   formatLength,
+  formatMass,
   fromDisplayDistributed,
   fromDisplayForce,
   fromDisplayLength,
@@ -156,6 +157,12 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
   const nodeI = ctx.project.nodes.find((n) => n.id === member.nodeI);
   const nodeJ = ctx.project.nodes.find((n) => n.id === member.nodeJ);
   const length = nodeI && nodeJ ? Math.hypot(nodeJ.x - nodeI.x, nodeJ.y - nodeI.y) : 0;
+  const material = mergeMaterials(ctx.project.materials).find((m) => m.id === member.materialId);
+  const section = mergeSectionTypes(ctx.project.sectionTypes).find(
+    (s) => s.id === member.sectionTypeId,
+  );
+  // SI: kg = density (kg/m³) × area (m²) × length (m).
+  const mass = material && section ? material.density * section.A * length : null;
 
   const existingLoad = ctx.project.loads.find(
     (l) => l.kind === "member-udl" && l.memberId === member.id,
@@ -195,6 +202,16 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
       { class: "props-row" },
       el("span", { class: "props-label", text: "Length" }),
       el("span", { class: "props-value", text: formatLength(length, ctx.project.options.lengthUnit) }),
+    ),
+    el(
+      "div",
+      { class: "props-row" },
+      el("span", { class: "props-label", text: "Mass" }),
+      el("span", {
+        class: "props-value",
+        text: mass === null ? "—" : formatMass(mass),
+        attrs: { "data-prop": "member-mass" },
+      }),
     ),
     el("h3", { class: "props-section-title", text: "Member load" }),
     field(`Magnitude (${distributedUnitLabel(forceUnit)})`, magInput),

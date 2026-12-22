@@ -686,3 +686,43 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await expect(menu).toContainText("Add node here");
   await page.keyboard.press("Escape");
 });
+
+test("member mass is shown in properties and empty-canvas drag pans in Select mode", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // Draw a 4 m horizontal member (default camera scale is 80 px/m).
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(cx, cy);
+
+  const panel = page.locator("#properties-panel");
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  // HEA200 (A = 5.38e-3 m²) × S235 (7850 kg/m³) × 4 m = 168.93 kg.
+  await expect(panel.locator('[data-prop="member-mass"]')).toHaveText("168.93 kg");
+
+  // Dragging empty canvas in Select mode pans the view instead of only clearing.
+  await page.mouse.move(cx + 250, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 130, cy, { steps: 6 });
+  await page.mouse.up();
+  // The pan moved the content 120 px to the left: the old right end is now
+  // empty canvas, while the member's new midpoint sits at cx - 120.
+  await page.mouse.click(cx + 160, cy);
+  await expect(panel).toBeHidden();
+  await page.mouse.click(cx - 120, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+});
+

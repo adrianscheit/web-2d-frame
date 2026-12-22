@@ -92,3 +92,8 @@ export function formatMoment(newtonMetres: number, unit: ForceUnit, digits = 2):
 export function formatStress(pascals: number, unit: StressUnit, digits = 1): string {
   return `${toDisplayStress(pascals, unit).toFixed(digits)} ${unit}`;
 }
+
+/** Mass is always shown in SI kilograms (density kg/m³ × area m² × length m). */
+export function formatMass(kilograms: number, digits = 2): string {
+  return `${kilograms.toFixed(digits)} kg`;
+}
