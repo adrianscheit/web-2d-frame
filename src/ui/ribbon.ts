@@ -6,12 +6,11 @@ import { button, el, select } from "./dom.ts";
 import type { DiagramMode } from "../renderer/scene.ts";
 import type { Tool } from "./editor.ts";
 
-export type RibbonTab = "file" | "draw" | "solver" | "results";
+export type RibbonTab = "file" | "draw" | "results";
 
 export interface RibbonState {
   activeTab: RibbonTab;
   tool: Tool;
-  snapEnabled: boolean;
   defaultMaterialId: string;
   defaultSectionTypeId: string;
   defaultSupportKind: SupportKind;
@@ -37,7 +36,6 @@ export interface RibbonCallbacks {
   onToolChange(tool: Tool): void;
   onMaterials(): void;
   onSections(): void;
-  onToggleSnap(): void;
   onDefaultMaterialChange(materialId: string): void;
   onDefaultSectionChange(sectionTypeId: string): void;
   onDefaultSupportChange(kind: SupportKind): void;
@@ -50,7 +48,6 @@ export interface RibbonCallbacks {
   onToggleDeformed(): void;
   onToggleReactions(): void;
   onDeformationScale(scale: number): void;
-  onZoomFit(): void;
   onShowChecks(): void;
 }
 
@@ -196,7 +193,7 @@ export function renderRibbon(
           "select",
           state,
           callbacks,
-          "Select elements and drag nodes to move them. Click supports, loads, members or rigid-group arcs to edit their properties. Esc returns to Select.",
+          "Select nodes or members and drag nodes to move them. Clicking a support or nodal load selects its node; clicking a member load selects its member. Snapping to the grid and existing vertices is always on. Esc returns to Select.",
         ),
         toolButton(
           "✋ Pan",
@@ -215,18 +212,15 @@ export function renderRibbon(
           callbacks,
           "Draw a member by dragging from one point to another. Connecting mid-span splits existing members.",
         ),
-      ),
-      group(
-        "Properties",
         el(
           "label",
-          { class: "ribbon-field", title: "Defaults for newly drawn members." },
+          { class: "ribbon-field", title: "Default material for newly drawn members." },
           el("span", { text: "Material" }),
           materialSelect,
         ),
         el(
           "label",
-          { class: "ribbon-field", title: "Defaults for newly drawn members." },
+          { class: "ribbon-field", title: "Default section for newly drawn members." },
           el("span", { text: "Section" }),
           sectionSelect,
         ),
@@ -271,19 +265,19 @@ export function renderRibbon(
           "rigid-add",
           state,
           callbacks,
-          "Drag one member onto another member sharing a common vertex to rigidly connect their ends.",
+          "Drag a member onto a member at a shared vertex to add only the dragged member to that member's rigid group.",
         ),
         toolButton(
           "➖ Remove from rigid group",
           "rigid-remove",
           state,
           callbacks,
-          "Drag one member onto another member sharing a common vertex to disconnect their ends (hinge).",
+          "Drag a member onto a member at a shared vertex to remove only the dragged member from that member's rigid group.",
         ),
         el("span", {
           class: "ribbon-note",
-          title: "Click a rigid-group arc around a vertex to edit its members and angles.",
-          text: "Click an arc to edit its group.",
+          title: "Select a vertex to edit all of its rigid groups and angles in the Properties panel.",
+          text: "Select a vertex to edit its groups.",
         }),
       ),
       group("History", undoButton, redoButton),
@@ -293,21 +287,6 @@ export function renderRibbon(
           class: "btn btn--ribbon",
           title: "Delete the selected node, member, support or load. Deleting a vertex between two collinear matching members joins them.",
         }),
-      ),
-      group(
-        "View",
-        button("🎯 Zoom Fit", callbacks.onZoomFit, {
-          class: "btn btn--ribbon",
-          title: "Zoom to fit all nodes in the viewport.",
-        }),
-        toggleButton(
-          "🧲 Snap",
-          state.snapEnabled,
-          callbacks.onToggleSnap,
-          "snap",
-          "Snap drawing and dragging to the adaptive grid.",
-        ),
-        el("span", { class: "ribbon-note", text: "Grid, labels and loads are always shown." }),
       ),
       group(
         "Mode",
@@ -320,31 +299,7 @@ export function renderRibbon(
     return;
   }
 
-  if (state.activeTab === "solver") {
-    container.append(
-      group(
-        "Solve",
-        button("▶️ Run Solver", callbacks.onRunSolver, {
-          class: "btn btn--ribbon btn--primary",
-          title: "Run the static analysis in a background worker and open the results view.",
-        }),
-        button("⚙️ Solver Settings", callbacks.onSolverSettings, {
-          class: "btn btn--ribbon",
-          title: "Configure gravity constant and self-weight inclusion.",
-        }),
-      ),
-      group(
-        "Status",
-        el("span", {
-          class: "ribbon-note",
-          text: state.hasResults ? "✅ Results available in the Results tab" : "No results yet",
-        }),
-      ),
-    );
-    return;
-  }
-
-  // Results tab
+  // Merged Solver / Results tab
   const scaleInput = el("input", {
     class: "input input--small",
     attrs: { type: "number", min: "0", step: "1", "data-control": "deformation-scale" },
@@ -363,6 +318,17 @@ export function renderRibbon(
     });
 
   container.append(
+    group(
+      "Solve",
+      button("▶️ Run Solver", callbacks.onRunSolver, {
+        class: "btn btn--ribbon btn--primary",
+        title: "Run the static analysis in a background worker and show the results.",
+      }),
+      button("⚙️ Solver Settings", callbacks.onSolverSettings, {
+        class: "btn btn--ribbon",
+        title: "Configure gravity constant and self-weight inclusion.",
+      }),
+    ),
     group(
       "Deformation",
       toggleButton(
@@ -402,9 +368,14 @@ export function renderRibbon(
         class: "btn btn--ribbon",
         title: "Open indicative elastic stress and deflection checks (educational only).",
       }),
-      button("🎯 Zoom Fit", callbacks.onZoomFit, {
-        class: "btn btn--ribbon",
-        title: "Zoom to fit all nodes in the viewport.",
+    ),
+    group(
+      "Status",
+      el("span", {
+        class: "ribbon-note",
+        text: state.hasResults
+          ? "✅ Results available — click reactions or members in the viewport for details"
+          : "No results yet — run the solver",
       }),
     ),
     group(

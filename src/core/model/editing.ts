@@ -393,12 +393,41 @@ export function addToRigidGroup(project: Project, nodeId: string, groupIndex: nu
   normalizeGroups(project, nodeId, updated);
 }
 
+/**
+ * Remove a member from a specific rigid group at a node (moving only that
+ * member into its own group / hinge). Other members of the group stay together.
+ */
+export function removeFromRigidGroup(
+  project: Project,
+  nodeId: string,
+  groupIndex: number,
+  memberId: string,
+): void {
+  const groups = resolvedGroups(project, nodeId);
+  const target = groups[groupIndex];
+  if (!target || !target.includes(memberId) || target.length <= 1) return;
+  const updated = groups
+    .map((group, index) =>
+      index === groupIndex ? group.filter((id) => id !== memberId) : group,
+    )
+    .filter((group) => group.length > 0);
+  updated.push([memberId]);
+  normalizeGroups(project, nodeId, updated);
+}
+
 /** Remove a member from its rigid group (becomes its own group / hinge). */
 export function detachFromRigidGroup(project: Project, nodeId: string, memberId: string): void {
   const groups = resolvedGroups(project, nodeId);
   const updated = groups.map((group) => group.filter((id) => id !== memberId));
   updated.push([memberId]);
   normalizeGroups(project, nodeId, updated);
+}
+
+/** Connect all incident member ends at a node into a single rigid group. */
+export function connectAllRigidGroups(project: Project, nodeId: string): void {
+  const incident = incidentMembers(project, nodeId).map((m) => m.id);
+  if (incident.length === 0) return;
+  normalizeGroups(project, nodeId, [incident]);
 }
 
 /** Replace the rigid grouping at a node (used by the detailed config dialog). */
@@ -469,12 +498,125 @@ export function setMemberAngleAtNode(
   other.y = node.y + length * Math.sin(rad);
 }
 
-export function moveNode(project: Project, nodeId: string, x: number, y: number): void {
+/** Set a node position without merging coincident nodes (used during drags). */
+export function setNodePosition(project: Project, nodeId: string, x: number, y: number): void {
   const node = project.nodes.find((n) => n.id === nodeId);
   if (node) {
     node.x = x;
     node.y = y;
   }
+}
+
+/**
+ * Merge `removeId` into `keepId`: every reference to the removed node is
+ * remapped to the kept node, duplicate members are dropped and supports / nodal
+ * loads are combined.
+ */
+export function mergeNodes(project: Project, keepId: string, removeId: string): void {
+  if (keepId === removeId) return;
+  const keep = project.nodes.find((n) => n.id === keepId);
+  const remove = project.nodes.find((n) => n.id === removeId);
+  if (!keep || !remove) return;
+
+  for (const member of project.members) {
+    if (member.nodeI === removeId) member.nodeI = keepId;
+    if (member.nodeJ === removeId) member.nodeJ = keepId;
+  }
+
+  // Remove self-loops and duplicate members created by the merge.
+  const seenPairs = new Set<string>();
+  const droppedMemberIds = new Set<string>();
+  project.members = project.members.filter((member) => {
+    if (member.nodeI === member.nodeJ) {
+      droppedMemberIds.add(member.id);
+      return false;
+    }
+    const key = [member.nodeI, member.nodeJ].sort().join("|");
+    if (seenPairs.has(key)) {
+      droppedMemberIds.add(member.id);
+      return false;
+    }
+    seenPairs.add(key);
+    return true;
+  });
+  if (droppedMemberIds.size > 0) {
+    project.loads = project.loads.filter(
+      (l) => !(l.kind === "member-udl" && droppedMemberIds.has(l.memberId)),
+    );
+    for (const rg of project.rigidGroups) {
+      rg.groups = rg.groups
+        .map((group) => group.filter((id) => !droppedMemberIds.has(id)))
+        .filter((group) => group.length > 0);
+    }
+    project.rigidGroups = project.rigidGroups.filter((rg) => rg.groups.length > 0);
+  }
+
+  // Combine supports (keep the kept node's kind when present).
+  const keepSupport = project.supports.find((s) => s.nodeId === keepId);
+  const removeSupport = project.supports.find((s) => s.nodeId === removeId);
+  project.supports = project.supports.filter((s) => s.nodeId !== removeId);
+  if (!keepSupport && removeSupport) {
+    project.supports.push({ nodeId: keepId, kind: removeSupport.kind });
+  }
+
+  // Combine nodal loads by summing force/moment components.
+  const keepLoad = project.loads.find(
+    (l): l is Extract<typeof l, { kind: "nodal" }> => l.kind === "nodal" && l.nodeId === keepId,
+  );
+  const removeLoads = project.loads.filter(
+    (l): l is Extract<typeof l, { kind: "nodal" }> => l.kind === "nodal" && l.nodeId === removeId,
+  );
+  project.loads = project.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === removeId));
+  for (const load of removeLoads) {
+    if (keepLoad) {
+      keepLoad.fx += load.fx;
+      keepLoad.fy += load.fy;
+      keepLoad.mz += load.mz;
+    } else {
+      project.loads.push({ kind: "nodal", nodeId: keepId, fx: load.fx, fy: load.fy, mz: load.mz });
+    }
+  }
+
+  // Merge rigid-group membership at the kept node.
+  const keepRigid = project.rigidGroups.find((rg) => rg.nodeId === keepId);
+  const removeRigid = project.rigidGroups.find((rg) => rg.nodeId === removeId);
+  project.rigidGroups = project.rigidGroups.filter((rg) => rg.nodeId !== removeId);
+  if (removeRigid) {
+    if (keepRigid) {
+      keepRigid.groups.push(...removeRigid.groups.map((group) => [...group]));
+    } else {
+      project.rigidGroups.push({ nodeId: keepId, groups: removeRigid.groups.map((group) => [...group]) });
+    }
+  }
+
+  project.nodes = project.nodes.filter((n) => n.id !== removeId);
+}
+
+/** Merge any nodes that share the same position (within `epsilon`). */
+export function mergeCoincidentNodes(project: Project, epsilon = 1e-6): void {
+  for (let i = 0; i < project.nodes.length; i++) {
+    const keep = project.nodes[i]!;
+    for (let j = project.nodes.length - 1; j > i; j--) {
+      const other = project.nodes[j]!;
+      if (distance(keep, other) <= epsilon) mergeNodes(project, keep.id, other.id);
+    }
+  }
+}
+
+/**
+ * Move a node. If another node already sits at the target position, the two
+ * nodes are merged so there can never be two nodes at the same position.
+ */
+export function moveNode(project: Project, nodeId: string, x: number, y: number): string {
+  const node = project.nodes.find((n) => n.id === nodeId);
+  if (!node) return nodeId;
+  node.x = x;
+  node.y = y;
+  const other = project.nodes.find(
+    (n) => n.id !== nodeId && Math.hypot(n.x - x, n.y - y) <= 1e-6,
+  );
+  if (other) mergeNodes(project, nodeId, other.id);
+  return nodeId;
 }
 
 export interface MemberLoadValues {

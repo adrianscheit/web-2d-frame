@@ -8,7 +8,7 @@ import { computeIndicativeChecks } from "../core/checks/indicative.ts";
 import { History } from "../core/history.ts";
 import * as editing from "../core/model/editing.ts";
 import type { SolverRequest, SolverResponse } from "../solver/worker.ts";
-import { Editor, type ContextTarget, type EditorHost } from "./editor.ts";
+import { Editor, type ContextTarget, type EditorHost, type ResultSelection } from "./editor.ts";
 import { ContextMenu, type ContextMenuItem } from "./context-menu.ts";
 import { ModalHost, alertDialog, confirmDialog } from "./modal.ts";
 import { renderRibbon, type RibbonCallbacks, type RibbonState, type RibbonTab } from "./ribbon.ts";
@@ -24,7 +24,9 @@ import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } f
 import { downloadText, pickTextFile, projectFilename, solvedFilename } from "./io.ts";
 import { el } from "./dom.ts";
 import {
+  formatForce,
   formatLength,
+  formatMoment,
   formatStress,
   lengthUnitLabel,
   forceUnitLabel,
@@ -46,6 +48,7 @@ const ribbonPanel = document.getElementById("ribbon-panel") as HTMLElement;
 const workerStatus = document.getElementById("worker-status") as HTMLElement;
 const statusBar = document.getElementById("status-bar") as HTMLElement;
 const propertiesPanel = document.getElementById("properties-panel") as HTMLElement;
+const resultInfoPanel = document.getElementById("result-info") as HTMLElement;
 const modalRoot = document.getElementById("modal-root") as HTMLElement;
 
 const modalHost = new ModalHost(modalRoot);
@@ -161,7 +164,6 @@ function refreshRibbon(): void {
   const state: RibbonState = {
     activeTab,
     tool: editor.tool,
-    snapEnabled: editor.snapEnabled,
     defaultMaterialId: materialId,
     defaultSectionTypeId: sectionTypeId,
     defaultSupportKind: supportKind,
@@ -181,7 +183,78 @@ function refreshRibbon(): void {
 }
 
 function refreshProperties(): void {
+  // Properties only exist in Draw / Edit and only while a node or member is selected.
+  const hasSelection =
+    (editor.selectedNodeId !== null && project.nodes.some((n) => n.id === editor.selectedNodeId)) ||
+    (editor.selectedMemberId !== null &&
+      project.members.some((m) => m.id === editor.selectedMemberId));
+  const visible = activeTab === "draw" && hasSelection;
+  propertiesPanel.style.display = visible ? "flex" : "none";
+  if (!visible) return;
   renderPropertiesPanel(propertiesPanel, propertiesContext);
+}
+
+function resultRow(label: string, value: string): HTMLElement {
+  return el(
+    "div",
+    { class: "result-info__row" },
+    el("span", { class: "result-info__label", text: label }),
+    el("span", { class: "result-info__value", text: value }),
+  );
+}
+
+function renderResultInfo(): void {
+  const selection: ResultSelection | null = editor.resultSelection;
+  const results = project.results;
+  if (activeTab !== "results" || !selection || !results) {
+    resultInfoPanel.hidden = true;
+    resultInfoPanel.replaceChildren();
+    return;
+  }
+  const forceUnit = project.options.forceUnit;
+  const lengthUnit = project.options.lengthUnit;
+  if (selection.kind === "member") {
+    const member = project.members.find((m) => m.id === selection.memberId);
+    const memberResult = results.members.find((m) => m.memberId === selection.memberId);
+    if (!member || !memberResult) {
+      resultInfoPanel.hidden = true;
+      resultInfoPanel.replaceChildren();
+      return;
+    }
+    resultInfoPanel.hidden = false;
+    resultInfoPanel.replaceChildren(
+      el("div", { class: "result-info__title", text: "Member result" }),
+      resultRow("Length", formatLength(memberResult.length, lengthUnit)),
+      resultRow("Max |N|", formatForce(memberResult.maxAbsAxial, forceUnit)),
+      resultRow("Max |T|", formatForce(memberResult.maxAbsShear, forceUnit)),
+      resultRow("Max |M|", formatMoment(memberResult.maxAbsMoment, forceUnit)),
+    );
+    return;
+  }
+  const reaction = results.reactions.find((r) => r.nodeId === selection.nodeId);
+  const displacement = results.displacements.find((d) => d.nodeId === selection.nodeId);
+  if (!reaction && !displacement) {
+    resultInfoPanel.hidden = true;
+    resultInfoPanel.replaceChildren();
+    return;
+  }
+  const rows: HTMLElement[] = [el("div", { class: "result-info__title", text: "Node reaction / displacement" })];
+  if (reaction) {
+    rows.push(
+      resultRow("Fx", formatForce(reaction.fx, forceUnit)),
+      resultRow("Fy", formatForce(reaction.fy, forceUnit)),
+      resultRow("Mz", formatMoment(reaction.mz, forceUnit)),
+    );
+  }
+  if (displacement) {
+    rows.push(
+      resultRow("Ux", formatLength(displacement.ux, lengthUnit, 4)),
+      resultRow("Uy", formatLength(displacement.uy, lengthUnit, 4)),
+      resultRow("Rz", `${((displacement.rz * 180) / Math.PI).toFixed(3)}°`),
+    );
+  }
+  resultInfoPanel.hidden = false;
+  resultInfoPanel.replaceChildren(...rows);
 }
 
 function refresh(): void {
@@ -190,6 +263,7 @@ function refresh(): void {
   updateStatusBar();
   refreshRibbon();
   refreshProperties();
+  renderResultInfo();
 }
 
 function setActiveTab(tab: RibbonTab): void {
@@ -199,7 +273,20 @@ function setActiveTab(tab: RibbonTab): void {
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-selected", String(active));
   }
+  if (tab !== "draw") {
+    editor.setTool("select");
+    editor.setSelection(null, null);
+  }
+  if (tab !== "results") editor.clearResultSelection();
   refresh();
+}
+
+/** Fit after the ribbon/viewport layout has settled (e.g. after loading a file). */
+function zoomToFitAfterLayout(): void {
+  requestAnimationFrame(() => {
+    editor.resize();
+    editor.zoomToFit();
+  });
 }
 
 // --- model mutation & dialogs ---------------------------------------------
@@ -223,6 +310,7 @@ async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
       return false;
     }
     delete project.results;
+    editor.clearResultSelection();
   }
   history.push(before);
   fn(project);
@@ -233,7 +321,7 @@ async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
 
 async function commitNodeMove(nodeId: string, original: { x: number; y: number }): Promise<void> {
   const before = structuredClone(project);
-  editing.moveNode(before, nodeId, original.x, original.y);
+  editing.setNodePosition(before, nodeId, original.x, original.y);
   if (project.results) {
     const ok = await confirmDialog(
       modalHost,
@@ -243,13 +331,16 @@ async function commitNodeMove(nodeId: string, original: { x: number; y: number }
       "Cancel",
     );
     if (!ok) {
-      editing.moveNode(project, nodeId, original.x, original.y);
+      editing.setNodePosition(project, nodeId, original.x, original.y);
       editor.requestRender();
       return;
     }
     delete project.results;
+    editor.clearResultSelection();
     if (activeTab === "results") setActiveTab("draw");
   }
+  // Nodes at the same position are merged automatically.
+  editing.mergeCoincidentNodes(project);
   history.push(before);
   markDirty();
   refresh();
@@ -350,17 +441,17 @@ function removeSupportAt(nodeId: string): void {
 }
 
 function deleteNode(nodeId: string): void {
-  editor.setSelection(null, null, null);
+  editor.setSelection(null, null);
   void mutateProject((p) => editing.removeNode(p, nodeId));
 }
 
 function deleteMember(memberId: string): void {
-  editor.setSelection(null, null, null);
+  editor.setSelection(null, null);
   void mutateProject((p) => editing.removeMember(p, memberId));
 }
 
 function deleteLoad(index: number): void {
-  editor.setSelection(null, null, null);
+  editor.setSelection(null, null);
   void mutateProject((p) => {
     p.loads.splice(index, 1);
   });
@@ -482,14 +573,14 @@ const editorHost: EditorHost = {
   commitNodeMove: (nodeId, original) => {
     void commitNodeMove(nodeId, original);
   },
-  onSelectionChanged: (nodeId, memberId, loadIndex, supportNodeId, rigidGroup) => {
-    if (rigidGroup) setStatus("Selected rigid group");
-    else if (supportNodeId) setStatus("Selected support");
-    else if (loadIndex !== null) setStatus(`Selected load #${loadIndex + 1}`);
-    else if (memberId) setStatus("Selected member");
+  onSelectionChanged: (nodeId, memberId) => {
+    if (memberId) setStatus("Selected member");
     else if (nodeId) setStatus("Selected node");
     else setStatus("");
     refreshProperties();
+  },
+  onResultSelectionChanged: () => {
+    renderResultInfo();
   },
   onToolChanged: () => {
     refreshRibbon();
@@ -517,28 +608,6 @@ const propertiesContext: PropertiesContext = {
   get selectedMemberId() {
     return editor.selectedMemberId;
   },
-  get selectedLoadIndex() {
-    return editor.selectedLoadIndex;
-  },
-  get selectedSupportNodeId() {
-    return editor.selectedSupportNodeId;
-  },
-  get selectedRigidGroup() {
-    return editor.selectedRigidGroup;
-  },
-  get defaults() {
-    return { materialId, sectionTypeId };
-  },
-  onDefaultMaterial: (id) => {
-    materialId = id;
-    refreshProperties();
-    refreshRibbon();
-  },
-  onDefaultSection: (id) => {
-    sectionTypeId = id;
-    refreshProperties();
-    refreshRibbon();
-  },
   onMemberMaterial: (memberId, id) => {
     void mutateProject((p) => {
       const member = p.members.find((m) => m.id === memberId);
@@ -555,7 +624,9 @@ const propertiesContext: PropertiesContext = {
     void mutateProject((p) => editing.setMemberLoad(p, memberId, values));
   },
   onNodeMove: (nodeId, x, y) => {
-    void mutateProject((p) => editing.moveNode(p, nodeId, x, y));
+    void mutateProject((p) => {
+      editing.moveNode(p, nodeId, x, y);
+    });
   },
   onSupportKind: (nodeId, kind) => {
     void mutateProject((p) => {
@@ -563,52 +634,21 @@ const propertiesContext: PropertiesContext = {
       if (kind) p.supports.push({ nodeId, kind });
     });
   },
-  onEditNodalLoad: (nodeId) => {
-    void editNodalLoad(nodeId);
-  },
-  onRemoveNodalLoad: (nodeId) => {
+  onNodalLoad: (nodeId, values: NodalLoadValues | null) => {
     void mutateProject((p) => {
       p.loads = p.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
+      if (values && (values.fx !== 0 || values.fy !== 0 || values.mz !== 0)) {
+        p.loads.push({ kind: "nodal", nodeId, fx: values.fx, fy: values.fy, mz: values.mz });
+      }
     });
   },
   onDeleteNode: (nodeId) => {
-    editor.setSelection(null, null, null);
+    editor.setSelection(null, null);
     void mutateProject((p) => editing.removeNode(p, nodeId));
   },
   onDeleteMember: (memberId) => {
-    editor.setSelection(null, null, null);
+    editor.setSelection(null, null);
     void mutateProject((p) => editing.removeMember(p, memberId));
-  },
-  onDeleteLoad: (index) => {
-    editor.setSelection(null, null, null);
-    void mutateProject((p) => {
-      p.loads.splice(index, 1);
-    });
-  },
-  onUpdateNodalLoad: (index, values: NodalLoadValues) => {
-    void mutateProject((p) => {
-      const load = p.loads[index];
-      if (load && load.kind === "nodal") {
-        load.fx = values.fx;
-        load.fy = values.fy;
-        load.mz = values.mz;
-      }
-    });
-  },
-  onUpdateMemberLoad: (index, values) => {
-    void mutateProject((p) => {
-      const load = p.loads[index];
-      if (!load || load.kind !== "member-udl") return;
-      if (!values || values.magnitude === 0) {
-        p.loads.splice(index, 1);
-        return;
-      }
-      const rad = (values.angle * Math.PI) / 180;
-      load.q = values.magnitude;
-      load.angle = values.angle;
-      load.distribution = values.distribution;
-      load.qy = values.magnitude * Math.sin(rad);
-    });
   },
   onSplitMember: (memberId) => {
     void mutateProject((p) => {
@@ -626,8 +666,14 @@ const propertiesContext: PropertiesContext = {
   onAddToRigidGroup: (nodeId, groupIndex, memberId) => {
     void mutateProject((p) => editing.addToRigidGroup(p, nodeId, groupIndex, memberId));
   },
-  onRemoveFromRigidGroup: (nodeId, memberId) => {
-    void mutateProject((p) => editing.detachFromRigidGroup(p, nodeId, memberId));
+  onRemoveFromRigidGroup: (nodeId, groupIndex, memberId) => {
+    void mutateProject((p) => editing.removeFromRigidGroup(p, nodeId, groupIndex, memberId));
+  },
+  onBreakRigidGroups: (nodeId) => {
+    void mutateProject((p) => editing.breakRigidGroup(p, nodeId));
+  },
+  onConnectAllRigid: (nodeId) => {
+    void mutateProject((p) => editing.connectAllRigidGroups(p, nodeId));
   },
 };
 
@@ -652,7 +698,7 @@ async function newProject(): Promise<void> {
   editor.setSelection(null, null);
   editor.diagramMode = "none";
   setActiveTab("file");
-  editor.zoomToFit();
+  zoomToFitAfterLayout();
   setStatus("New project created");
 }
 
@@ -673,7 +719,7 @@ async function loadProject(): Promise<void> {
     } else {
       setActiveTab("draw");
     }
-    editor.zoomToFit();
+    zoomToFitAfterLayout();
     setStatus(`Loaded ${file.name}`);
   } catch (error) {
     await alertDialog(
@@ -721,6 +767,7 @@ async function solverSettings(): Promise<void> {
       return;
     }
     delete project.results;
+    editor.clearResultSelection();
     if (activeTab === "results") setActiveTab("draw");
   }
   history.push(before);
@@ -777,6 +824,7 @@ async function runSolver(): Promise<void> {
     const result = await solveInWorker(project, (value, stage) => progress.update(value, stage));
     progress.close();
     project.results = result;
+    editor.clearResultSelection();
     editor.deformationScale = computeDeformationScale(project, result);
     editor.diagramMode = "none";
     editor.showDeformed = true;
@@ -784,7 +832,7 @@ async function runSolver(): Promise<void> {
     setActiveTab("results");
     markDirty();
     refresh();
-    editor.zoomToFit();
+    zoomToFitAfterLayout();
     setStatus(`Solved with solver v${result.solverVersion}`);
     const filename = await openSaveSolvedPrompt(modalHost, solvedFilename(project.name));
     if (filename) {
@@ -873,10 +921,6 @@ const ribbonCallbacks: RibbonCallbacks = {
   },
   onMaterials: () => void materialsLibrary(),
   onSections: () => void sectionsLibrary(),
-  onToggleSnap: () => {
-    editor.snapEnabled = !editor.snapEnabled;
-    refreshRibbon();
-  },
   onDefaultMaterialChange: (id) => {
     materialId = id;
     refreshRibbon();
@@ -916,7 +960,6 @@ const ribbonCallbacks: RibbonCallbacks = {
     editor.deformationScale = scale;
     editor.requestRender();
   },
-  onZoomFit: () => editor.zoomToFit(),
   onShowChecks: () => void showChecks(),
 };
 
@@ -937,6 +980,8 @@ for (const tabButton of document.querySelectorAll<HTMLButtonElement>(".ribbon__t
     if (tab) setActiveTab(tab);
   });
 }
+
+document.getElementById("zoom-fit")?.addEventListener("click", () => editor.zoomToFit());
 
 document.addEventListener("keydown", (event) => {
   const target = event.target;

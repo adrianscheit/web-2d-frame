@@ -10,7 +10,7 @@ import { mergeSectionTypes } from "../core/sections/library.ts";
 import type { ValidationReport } from "../core/validator/validator.ts";
 import type { Camera } from "./camera.ts";
 import { COLORS, type Color, type Primitive, type TextPrimitive, type Vec2 } from "./primitives.ts";
-import { angleOf, arrowPrimitives, rigidGroupArcs, supportPrimitives } from "./geometry.ts";
+import { arrowPrimitives, rigidRingRadiusPx, supportPrimitives } from "./geometry.ts";
 import { buildGrid } from "./grid.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
 
@@ -73,6 +73,8 @@ export interface SceneInput {
   selectedLoadIndex: number | null;
   selectedSupportNodeId?: string | null;
   selectedRigidGroup?: { nodeId: string; groupIndex: number } | null;
+  selectedResultMemberId?: string | null;
+  selectedResultReactionNodeId?: string | null;
   hoveredNodeId: string | null;
   hoveredMemberId: string | null;
   hoveredLoadIndex: number | null;
@@ -149,6 +151,10 @@ export function buildScene(input: SceneInput): Primitive[] {
       color = COLORS.memberSelected;
       width = 4;
     }
+    if (input.selectedResultMemberId === member.id) {
+      color = COLORS.memberSelected;
+      width = 4.5;
+    }
     primitives.push({ kind: "line", a, b, color, width });
     if (input.showLabels) {
       const labelPos = memberLabelPosition(a, b, camera);
@@ -206,7 +212,9 @@ export function buildScene(input: SceneInput): Primitive[] {
     const node = nodeById.get(support.nodeId);
     if (!node) continue;
     const supportColor =
-      input.selectedSupportNodeId === support.nodeId ? COLORS.memberSelected : COLORS.support;
+      input.selectedSupportNodeId === support.nodeId || input.selectedNodeId === support.nodeId
+        ? COLORS.memberSelected
+        : COLORS.support;
     primitives.push(...supportPrimitives(node, support.kind, supportSize, supportColor));
   }
 
@@ -350,8 +358,15 @@ function buildLoads(
   const head = px(camera, 9);
   for (let index = 0; index < project.loads.length; index++) {
     const load = project.loads[index]!;
-    const selected = input.selectedLoadIndex === index;
-    const hovered = input.hoveredLoadIndex === index;
+    let selected = input.selectedLoadIndex === index;
+    let hovered = input.hoveredLoadIndex === index;
+    if (load.kind === "nodal") {
+      if (input.selectedNodeId === load.nodeId) selected = true;
+      if (input.hoveredNodeId === load.nodeId) hovered = true;
+    } else if (load.kind === "member-udl") {
+      if (input.selectedMemberId === load.memberId) selected = true;
+      if (input.hoveredMemberId === load.memberId) hovered = true;
+    }
     const color = selected ? COLORS.loadSelected : hovered ? COLORS.loadHover : COLORS.load;
     const labelColor = selected ? "#1d4ed8" : hovered ? "#047857" : "#9f1239";
     if (load.kind === "nodal") {
@@ -376,7 +391,18 @@ function buildLoads(
       if (load.mz !== 0) {
         const r = px(camera, 18);
         const end = load.mz > 0 ? Math.PI * 1.5 : -Math.PI * 1.5;
-        primitives.push({ kind: "arc", center: node, radius: r, startAngle: 0, endAngle: end, color, width: selected ? 3 : 2 });
+        const strokeWidth = selected ? 3 : 2;
+        primitives.push({ kind: "arc", center: node, radius: r, startAngle: 0, endAngle: end, color, width: strokeWidth });
+        // Arrowhead at the arc end showing the direction of the moment.
+        const direction = load.mz > 0 ? 1 : -1;
+        const tangentAngle = end + direction * (Math.PI / 2);
+        const tip = { x: node.x + r * Math.cos(end), y: node.y + r * Math.sin(end) };
+        const headLength = px(camera, 9);
+        const tail = {
+          x: tip.x - headLength * Math.cos(tangentAngle),
+          y: tip.y - headLength * Math.sin(tangentAngle),
+        };
+        primitives.push(...arrowPrimitives(tail, tip, color, strokeWidth, px(camera, 7)));
         primitives.push(
           text({ x: node.x + r * 1.4, y: node.y + r * 0.6 }, `${(load.mz / 1000).toFixed(2)} kN·m`, labelColor, {
             size: 11,
@@ -445,22 +471,26 @@ function buildReactions(input: SceneInput, nodeById: Map<string, { x: number; y:
   for (const reaction of results.reactions) {
     const node = nodeById.get(reaction.nodeId);
     if (!node) continue;
+    const selected = input.selectedResultReactionNodeId === reaction.nodeId;
+    const color = selected ? COLORS.memberSelected : COLORS.reaction;
+    const labelColor = selected ? "#1d4ed8" : "#065f46";
+    const strokeWidth = selected ? 3 : 2;
     const mag = Math.hypot(reaction.fx, reaction.fy);
     if (mag > 1e-6) {
       const dirx = reaction.fx / mag;
       const diry = reaction.fy / mag;
       const to = { x: node.x + dirx * arrowLen, y: node.y + diry * arrowLen };
-      primitives.push(...arrowPrimitives(node, to, COLORS.reaction, 2, head));
+      primitives.push(...arrowPrimitives(node, to, color, strokeWidth, head));
       primitives.push(
-        text({ x: to.x, y: to.y + px(camera, 12) }, `${(mag / 1000).toFixed(2)} kN`, "#065f46", { size: 11 }),
+        text({ x: to.x, y: to.y + px(camera, 12) }, `${(mag / 1000).toFixed(2)} kN`, labelColor, { size: 11 }),
       );
     }
     if (Math.abs(reaction.mz) > 1e-6) {
       const r = px(camera, 18);
       const end = reaction.mz > 0 ? Math.PI * 1.5 : -Math.PI * 1.5;
-      primitives.push({ kind: "arc", center: node, radius: r, startAngle: 0, endAngle: end, color: COLORS.reaction, width: 2 });
+      primitives.push({ kind: "arc", center: node, radius: r, startAngle: 0, endAngle: end, color, width: strokeWidth });
       primitives.push(
-        text({ x: node.x + r * 1.4, y: node.y - r * 0.6 }, `${(reaction.mz / 1000).toFixed(2)} kN·m`, "#065f46", {
+        text({ x: node.x + r * 1.4, y: node.y - r * 0.6 }, `${(reaction.mz / 1000).toFixed(2)} kN·m`, labelColor, {
           size: 11,
         }),
       );
@@ -472,42 +502,33 @@ function buildReactions(input: SceneInput, nodeById: Map<string, { x: number; y:
 function buildRigidArcs(
   input: SceneInput,
   nodeById: Map<string, { x: number; y: number }>,
-  memberById: Map<string, { nodeI: string; nodeJ: string }>,
+  _memberById: Map<string, { nodeI: string; nodeJ: string }>,
 ): Primitive[] {
   const { project, camera } = input;
   const primitives: Primitive[] = [];
   const dofMap = buildDofMap(project);
-  const radius = px(camera, 17);
   for (const [nodeId, groups] of dofMap.groupsByNode) {
     const node = nodeById.get(nodeId);
     if (!node) continue;
     for (let gi = 0; gi < groups.length; gi++) {
       const group = groups[gi]!;
-      if (group.length < 2) continue;
-      const angles: number[] = [];
-      for (const key of group) {
-        const [memberId, end] = key.split("|") as [string, "i" | "j"];
-        const member = memberById.get(memberId);
-        if (!member) continue;
-        const other = nodeById.get(end === "i" ? member.nodeJ : member.nodeI);
-        if (!other) continue;
-        angles.push(angleOf(node, other));
-      }
+      if (group.length === 0) continue;
       const hovered = input.hoveredRigidArc?.nodeId === nodeId && input.hoveredRigidArc.groupIndex === gi;
       const selected =
-        input.selectedRigidGroup?.nodeId === nodeId && input.selectedRigidGroup.groupIndex === gi;
+        input.selectedNodeId === nodeId ||
+        (input.selectedRigidGroup?.nodeId === nodeId && input.selectedRigidGroup.groupIndex === gi);
       const color = selected ? COLORS.memberSelected : hovered ? COLORS.rigidArcHover : COLORS.rigidArc;
-      for (const arc of rigidGroupArcs(angles)) {
-        primitives.push({
-          kind: "arc",
-          center: node,
-          radius,
-          startAngle: arc.startAngle,
-          endAngle: arc.endAngle,
-          color,
-          width: selected ? 4 : hovered ? 3 : 2,
-        });
-      }
+      const radius = px(camera, rigidRingRadiusPx(gi));
+      // Every rigid group is a full concentric circle around the node.
+      primitives.push({
+        kind: "arc",
+        center: node,
+        radius,
+        startAngle: 0,
+        endAngle: Math.PI * 2,
+        color,
+        width: selected || hovered ? 3 : 1.75,
+      });
     }
   }
   return primitives;

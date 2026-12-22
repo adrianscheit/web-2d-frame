@@ -25,8 +25,8 @@ describe("Camera", () => {
     const fine = camera.gridStep();
     expect(medium).toBeLessThan(coarse);
     expect(fine).toBeLessThan(medium);
-    expect(medium).toBe(0.5);
-    expect(fine).toBe(0.1);
+    expect(medium).toBe(0.2);
+    expect(fine).toBe(0.05);
   });
 
   test("zoomAt keeps the world point under the cursor fixed", () => {

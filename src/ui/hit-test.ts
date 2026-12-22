@@ -1,10 +1,17 @@
 /** Hit testing in world coordinates (nodes, members, supports, loads, arcs). */
-import type { Member, Node, Project, SupportKind } from "../core/model/types.ts";
-import { findMemberNear, findNodeNear, type MemberHit, type Point } from "../core/model/editing.ts";
+import type { Node, Project, SupportKind } from "../core/model/types.ts";
+import type { SolverResult } from "../core/model/results.ts";
+import {
+  findMemberNear,
+  findNodeNear,
+  projectPointOnSegment,
+  type MemberHit,
+  type Point,
+} from "../core/model/editing.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
-import { angleOf, distPointToSegment, rigidGroupArcs } from "../renderer/geometry.ts";
+import { distPointToSegment, rigidRingRadiusPx } from "../renderer/geometry.ts";
 import { memberLabelPosition, memberLabelText, memberLoadParams } from "../renderer/scene.ts";
 import type { Camera } from "../renderer/camera.ts";
 
@@ -48,6 +55,41 @@ export function hitMember(project: Project, point: Point, camera: Camera, tolera
   return best;
 }
 
+/** Hit test the exaggerated deformed-shape member lines in results view. */
+export function hitDeformedMember(
+  project: Project,
+  results: SolverResult,
+  deformationScale: number,
+  point: Point,
+  camera: Camera,
+  tolerancePx = 10,
+): MemberHit | null {
+  const nodeById = new Map(project.nodes.map((n) => [n.id, n] as const));
+  const dispByNode = new Map(results.displacements.map((d) => [d.nodeId, d] as const));
+  const deformed = (nodeId: string): Point | null => {
+    const node = nodeById.get(nodeId);
+    if (!node) return null;
+    const d = dispByNode.get(nodeId);
+    if (!d) return node;
+    return {
+      x: node.x + d.ux * deformationScale,
+      y: node.y + d.uy * deformationScale,
+    };
+  };
+  const tolerance = tolerancePx / camera.scale;
+  let best: MemberHit | null = null;
+  for (const member of project.members) {
+    const a = deformed(member.nodeI);
+    const b = deformed(member.nodeJ);
+    if (!a || !b) continue;
+    const hit = projectPointOnSegment(point, a, b);
+    if (hit.distance <= tolerance && (!best || hit.distance < best.distance)) {
+      best = { member, t: hit.t, point: hit.point, distance: hit.distance };
+    }
+  }
+  return best;
+}
+
 export function nearestNodeDistance(project: Project, point: Point): number | null {
   let best: number | null = null;
   for (const node of project.nodes) {
@@ -55,19 +97,6 @@ export function nearestNodeDistance(project: Project, point: Point): number | nu
     if (best === null || d < best) best = d;
   }
   return best;
-}
-
-function angleWithinSweep(angle: number, start: number, end: number): boolean {
-  const twoPi = Math.PI * 2;
-  const sweep = end - start;
-  if (sweep >= 0) {
-    let d = (angle - start) % twoPi;
-    if (d < 0) d += twoPi;
-    return d <= sweep + 1e-9;
-  }
-  let d = (start - angle) % twoPi;
-  if (d < 0) d += twoPi;
-  return d <= -sweep + 1e-9;
 }
 
 export interface SupportHit {
@@ -207,7 +236,7 @@ export function hitLoad(
   return best;
 }
 
-/** Hit test the rigid-group arcs drawn around nodes (radius 17 px). */
+/** Hit test the full concentric rigid-group circles drawn around nodes. */
 export function hitRigidArc(
   project: Project,
   point: Point,
@@ -216,8 +245,6 @@ export function hitRigidArc(
 ): RigidArcHit | null {
   const dofMap = buildDofMap(project);
   const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
-  const memberById = new Map(project.members.map((m) => [m.id, m]));
-  const radius = 17 / camera.scale;
   const tolerance = tolerancePx / camera.scale;
   let best: RigidArcHit | null = null;
   let bestDistance = tolerance;
@@ -225,28 +252,58 @@ export function hitRigidArc(
   for (const [nodeId, groups] of dofMap.groupsByNode) {
     const node = nodeById.get(nodeId);
     if (!node) continue;
+    const distance = Math.hypot(point.x - node.x, point.y - node.y);
     for (let gi = 0; gi < groups.length; gi++) {
-      const group = groups[gi]!;
-      if (group.length < 2) continue;
-      const angles: number[] = [];
-      for (const key of group) {
-        const [memberId, end] = key.split("|") as [string, "i" | "j"];
-        const member: Member | undefined = memberById.get(memberId);
-        if (!member) continue;
-        const other = nodeById.get(end === "i" ? member.nodeJ : member.nodeI);
-        if (!other) continue;
-        angles.push(angleOf(node, other));
-      }
-      for (const arc of rigidGroupArcs(angles)) {
-        const dx = point.x - node.x;
-        const dy = point.y - node.y;
-        const distance = Math.hypot(dx, dy);
-        const radial = Math.abs(distance - radius);
-        if (radial > bestDistance) continue;
-        const angle = Math.atan2(dy, dx);
-        if (!angleWithinSweep(angle, arc.startAngle, arc.endAngle)) continue;
+      if (groups[gi]!.length === 0) continue;
+      const radius = rigidRingRadiusPx(gi) / camera.scale;
+      const radial = Math.abs(distance - radius);
+      if (radial <= bestDistance) {
         best = { nodeId, groupIndex: gi };
         bestDistance = radial;
+      }
+    }
+  }
+  return best;
+}
+
+export interface ReactionHit {
+  nodeId: string;
+}
+
+/** Hit test solver reaction arrows and reaction moment arcs. */
+export function hitReaction(
+  project: Project,
+  results: SolverResult,
+  point: Point,
+  camera: Camera,
+  tolerancePx = 8,
+): ReactionHit | null {
+  const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
+  const tolerance = tolerancePx / camera.scale;
+  const arrowLen = 34 / camera.scale;
+  let best: ReactionHit | null = null;
+  let bestDistance = tolerance;
+  for (const reaction of results.reactions) {
+    const node = nodeById.get(reaction.nodeId);
+    if (!node) continue;
+    const mag = Math.hypot(reaction.fx, reaction.fy);
+    if (mag > 1e-6) {
+      const to = {
+        x: node.x + (reaction.fx / mag) * arrowLen,
+        y: node.y + (reaction.fy / mag) * arrowLen,
+      };
+      const distance = distPointToSegment(point, node, to);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = { nodeId: reaction.nodeId };
+      }
+    }
+    if (Math.abs(reaction.mz) > 1e-6) {
+      const radius = 18 / camera.scale;
+      const distance = Math.abs(Math.hypot(point.x - node.x, point.y - node.y) - radius);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = { nodeId: reaction.nodeId };
       }
     }
   }

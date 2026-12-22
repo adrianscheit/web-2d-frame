@@ -1,6 +1,14 @@
 /** Pure geometry helpers for scene building and hit testing. */
 import type { Color, Primitive, Vec2 } from "./primitives.ts";
 
+/** Rigid-group rings: the first group uses the base radius, each next group grows. */
+export const RIGID_RING_BASE_PX = 16;
+export const RIGID_RING_STEP_PX = 7;
+
+export function rigidRingRadiusPx(groupIndex: number, basePx = RIGID_RING_BASE_PX, stepPx = RIGID_RING_STEP_PX): number {
+  return basePx + Math.max(0, groupIndex) * stepPx;
+}
+
 export function distance(a: Vec2, b: Vec2): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
 }

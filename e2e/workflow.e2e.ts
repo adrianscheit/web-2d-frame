@@ -41,8 +41,8 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await loadModal.getByRole("button", { name: /Save load/ }).click();
   await expect(loadModal).toBeHidden();
 
-  // Solve.
-  await page.locator('[data-tab="solver"]').click();
+  // Solve (Solver and Results are merged into one tab).
+  await page.locator('[data-tab="results"]').click();
   await page.getByRole("button", { name: /Run Solver/ }).click();
 
   // Dismiss the "save solved copy" prompt.
@@ -57,6 +57,15 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await expect(page.locator('[data-diagram="moment"]')).toBeVisible();
   await page.locator('[data-diagram="moment"]').click();
   await page.locator('[data-diagram="none"]').click();
+
+  // Results are selectable for extra info, while model properties stay hidden.
+  await expect(page.locator("#properties-panel")).toBeHidden();
+  const resultBox = await page.locator("#viewport").boundingBox();
+  if (!resultBox) throw new Error("Canvas has no bounding box");
+  await page.mouse.click(resultBox.x + resultBox.width / 2, resultBox.y + resultBox.height / 2);
+  await expect(page.locator("#result-info")).toBeVisible();
+  await expect(page.locator("#result-info")).toContainText("Member result");
+  await expect(page.locator("#result-info")).toContainText(/Max \|M\|/);
 
   // Indicative checks dialog.
   await page.getByRole("button", { name: /Indicative Checks/ }).click();
@@ -90,7 +99,7 @@ test("project options and solver settings dialogs", async ({ page }) => {
   await expect(optionsModal).toBeHidden();
   await expect(page.locator("#status-bar")).toContainText("mm");
 
-  await page.locator('[data-tab="solver"]').click();
+  await page.locator('[data-tab="results"]').click();
   await page.getByRole("button", { name: /Solver Settings/ }).click();
   const settingsModal = page.locator(".modal");
   await expect(settingsModal).toBeVisible();
@@ -211,7 +220,8 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await page.locator('[data-tab="draw"]').click();
   await expect(ribbon).toContainText("Select & Pan");
   await expect(ribbon).toContainText("Beam / Member");
-  await expect(ribbon).toContainText("Properties");
+  await expect(ribbon.locator('[data-prop="ribbon-default-material"]')).toBeVisible();
+  await expect(ribbon.locator('[data-prop="ribbon-default-section"]')).toBeVisible();
   await expect(ribbon).toContainText("Support");
   await expect(ribbon).toContainText("Loads");
   await expect(ribbon).toContainText("Rigid Groups");
@@ -220,7 +230,20 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(ribbon.locator('[data-toggle="grid"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-toggle="labels"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-toggle="loads"]')).toHaveCount(0);
+  await expect(ribbon.locator('[data-toggle="snap"]')).toHaveCount(0);
+  await expect(ribbon).not.toContainText("🎯 Zoom Fit");
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("title", /draw/i);
+
+  // Properties panel only appears in Draw / Edit while something is selected;
+  // grid jump and Zoom Fit live in the viewport corner.
+  await expect(page.locator("#grid-jump")).toContainText(/Grid:/);
+  await expect(page.locator("#zoom-fit")).toBeVisible();
+  await expect(page.locator("#properties-panel")).toBeHidden();
+  await page.locator('[data-tab="file"]').click();
+  await expect(page.locator("#properties-panel")).toBeHidden();
+  await page.locator('[data-tab="draw"]').click();
+  await expect(page.locator("#properties-panel")).toBeHidden();
+  await expect(page.locator('[data-tab="solver"]')).toHaveCount(0);
 
   // Esc cancels the active tool and returns to Select.
   await page.locator('[data-tool="member"]').click();
@@ -265,10 +288,16 @@ test("member label selection, node drag, support editing and rigid group propert
   await loadModal.getByRole("button", { name: "Cancel" }).click();
   await expect(loadModal).toBeHidden();
 
-  // Clicking the rigid-group arc around the right vertex selects the rigid group.
+  // Clicking the rigid-group circle around the right vertex selects that node.
   await page.mouse.click(cx + 160 - 12, cy - 12);
-  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Rigid group/);
-  await expect(panel.locator('[data-prop="rigid-group-angle"]')).toHaveCount(2);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
+  await expect(panel.locator('[data-prop="node-x"]')).toHaveCount(1);
+  await expect(panel.locator('[data-rigid-group]')).toHaveCount(1);
+  // Removing one member from the group creates a second concentric group.
+  await panel.locator('[data-action="rigid-remove-member"]').first().click();
+  await expect(panel.locator('[data-rigid-group]')).toHaveCount(2);
+  await panel.locator('[data-action="rigid-connect-all"]').click();
+  await expect(panel.locator('[data-rigid-group]')).toHaveCount(1);
 
   // Nodes move by default in Select.
   await page.mouse.click(cx - 160, cy);
@@ -281,13 +310,13 @@ test("member label selection, node drag, support editing and rigid group propert
   const yAfter = await panel.locator('[data-prop="node-y"]').inputValue();
   expect(yAfter).not.toBe(yBefore);
 
-  // Support is selectable and its type is editable in Properties.
+  // Support is selectable through its node and its type is editable in Properties.
   await page.locator('[data-tool="support"]').click();
   await page.mouse.click(cx - 160, cy - 40);
   await expect(page.locator("#status-bar")).toContainText("1 supports");
   await page.locator('[data-tool="select"]').click();
   await page.mouse.click(cx - 160, cy - 40 + 16);
-  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Support/);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
   await panel.locator('[data-prop="support-kind"]').selectOption("fixed");
   await expect(panel.locator('[data-prop="support-kind"]')).toHaveValue("fixed");
 });
@@ -318,7 +347,7 @@ test("rigid group drag add/remove and no-common-vertex error", async ({ page }) 
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy - 80, { steps: 8 });
   await page.mouse.up();
-  await expect(page.locator("#status-bar")).toContainText(/disconnected/i);
+  await expect(page.locator("#status-bar")).toContainText(/removed from the target rigid group/i);
 
   // Undo, then add them back to a rigid group.
   await page.locator('[data-action="undo"]').click();
@@ -327,7 +356,7 @@ test("rigid group drag add/remove and no-common-vertex error", async ({ page }) 
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy - 80, { steps: 8 });
   await page.mouse.up();
-  await expect(page.locator("#status-bar")).toContainText(/connected in a rigid group/i);
+  await expect(page.locator("#status-bar")).toContainText(/added to the target rigid group/i);
 
   // A separate member has no common vertex -> operation error.
   await page.locator('[data-tool="member"]').click();
@@ -352,10 +381,9 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
 
-  // Default properties badge when nothing is selected.
+  // No properties panel when nothing is selected.
   const panel = page.locator("#properties-panel");
-  await expect(panel.locator('[data-prop-badge="default"]')).toContainText(/Default/);
-  await expect(panel).toContainText(/newly drawn elements/i);
+  await expect(panel).toBeHidden();
 
   // Draw a member and select it → panel switches to selected-member mode.
   await page.locator('[data-tool="member"]').click();
@@ -381,15 +409,17 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await expect(loadModal).toBeHidden();
 
   await page.locator('[data-tool="select"]').click();
-  await page.mouse.click(cx, cy - 12); // inside the transparent UDL rectangle
-  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Uniform load/);
-  await expect(panel.locator('[data-prop="load-magnitude"]')).toHaveValue("10");
-  await expect(panel.locator('[data-prop="load-angle"]')).toHaveValue("-90");
-  await panel.locator('[data-prop="load-magnitude"]').fill("20");
-  await panel.locator('[data-prop="load-magnitude"]').press("Enter");
-  await expect(panel.locator('[data-prop="load-magnitude"]')).toHaveValue("20");
-  await panel.getByRole("button", { name: /Delete load/ }).click();
-  await expect(panel.locator('[data-prop-badge="default"]')).toBeVisible();
+  await page.mouse.click(cx, cy - 12); // inside the transparent UDL rectangle selects the member
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  await expect(panel.locator('[data-prop="member-load-magnitude"]')).toHaveValue("10");
+  await expect(panel.locator('[data-prop="member-load-angle"]')).toHaveValue("-90");
+  await panel.locator('[data-prop="member-load-magnitude"]').fill("20");
+  await panel.locator('[data-prop="member-load-magnitude"]').press("Enter");
+  await expect(panel.locator('[data-prop="member-load-magnitude"]')).toHaveValue("20");
+  // A zero magnitude removes the member load, while the member stays selected.
+  await panel.locator('[data-prop="member-load-magnitude"]').fill("0");
+  await panel.locator('[data-prop="member-load-magnitude"]').press("Enter");
+  await expect(panel.locator('[data-prop="member-load-magnitude"]')).toHaveValue("0");
 
   // Add a pin support, then drag the support symbol to the right node in Select.
   await page.locator('[data-tool="support"]').click();

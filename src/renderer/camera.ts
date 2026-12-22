@@ -7,11 +7,11 @@
 import type { Vec2 } from "./primitives.ts";
 
 export const GRID_STEPS: readonly number[] = [
-  0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000,
+  0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000,
 ];
 
 /** Minimum grid spacing in screen pixels; smaller = denser grid at every zoom. */
-const MIN_GRID_PIXELS = 26;
+const MIN_GRID_PIXELS = 10;
 
 export class Camera {
   centerX = 0;

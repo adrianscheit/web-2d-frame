@@ -17,11 +17,8 @@
             <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="draw" title="Draw and edit the structure, supports, loads and rigid groups">
               ✏️ Draw / Edit
             </button>
-            <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="solver" title="Run the static solver and configure solver settings">
-              ▶️ Solver
-            </button>
-            <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="results" title="Inspect deformed shape, reactions, diagrams and indicative checks">
-              📊 Results
+            <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="results" title="Run the static solver and inspect deformed shape, reactions, diagrams and indicative checks">
+              ▶️📊 Solver / Results
             </button>
           </nav>
           <div class="ribbon__meta" id="worker-status" aria-live="polite">Starting…</div>
@@ -31,7 +28,19 @@
       <main class="viewport">
         <canvas id="viewport" aria-label="Frame2D editor canvas"></canvas>
         <canvas id="overlay" aria-hidden="true"></canvas>
+        <div class="viewport-corner">
+          <div id="grid-jump" class="viewport-corner__info" data-grid-jump aria-live="polite">Grid: —</div>
+          <button
+            id="zoom-fit"
+            class="viewport-corner__btn"
+            type="button"
+            title="Zoom to fit all nodes in the viewport."
+          >
+            🎯 Zoom Fit
+          </button>
+        </div>
         <aside id="properties-panel" class="properties-panel" aria-label="Properties"></aside>
+        <div id="result-info" class="result-info" aria-live="polite" hidden></div>
         <div class="status-bar" id="status-bar" aria-live="polite"></div>
       </main>
       <div id="modal-root"></div>

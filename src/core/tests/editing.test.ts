@@ -9,8 +9,10 @@ import {
   ensureNodeAt,
   findMemberNear,
   memberLoadValues,
+  mergeCoincidentNodes,
   moveNode,
   nextId,
+  removeFromRigidGroup,
   removeMember,
   removeNode,
   removePairFromRigidGroup,
@@ -41,6 +43,34 @@ describe("editing helpers", () => {
     addNode(p, "n1", 0, 0);
     moveNode(p, "n1", 2, 3);
     expect(p.nodes[0]).toEqual({ id: "n1", x: 2, y: 3 });
+  });
+
+  test("moveNode merges nodes that land on the same position", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addNode(p, "n3", 4, 3);
+    addMember(p, "m1", "n2", "n3");
+    addSupport(p, "n1", "pin");
+    moveNode(p, "n2", 0, 0);
+    expect(p.nodes).toHaveLength(2);
+    expect(p.nodes.some((n) => n.id === "n2")).toBe(true);
+    // The moved node survives and inherits the other node's support.
+    expect(p.supports).toEqual([{ nodeId: "n2", kind: "pin" }]);
+    expect(p.members).toHaveLength(1);
+    expect([p.members[0]!.nodeI, p.members[0]!.nodeJ]).toEqual(["n2", "n3"]);
+  });
+
+  test("mergeCoincidentNodes collapses duplicate positions", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 0, 0);
+    addNode(p, "n3", 3, 0);
+    addMember(p, "m1", "n1", "n3");
+    addMember(p, "m2", "n2", "n3");
+    mergeCoincidentNodes(p);
+    expect(p.nodes).toHaveLength(2);
+    expect(p.members).toHaveLength(1);
   });
 });
 
@@ -166,6 +196,24 @@ describe("rigid groups", () => {
     const p = twoMemberNode();
     breakRigidGroup(p, "n2");
     expect(resolvedGroups(p, "n2")).toEqual([["m1"], ["m2"]]);
+  });
+
+  test("removeFromRigidGroup removes only that member from the target group", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 3, 0);
+    addNode(p, "n3", 3, 3);
+    addNode(p, "n4", 3, -3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addMember(p, "m3", "n2", "n4");
+    setRigidGroups(p, "n2", [["m1", "m2"], ["m3"]]);
+    removeFromRigidGroup(p, "n2", 0, "m1");
+    const groups = resolvedGroups(p, "n2");
+    expect(groups).toHaveLength(3);
+    expect(groups.some((g) => g.length === 2 && g.includes("m1") && g.includes("m2"))).toBe(false);
+    expect(groups.find((g) => g.includes("m2"))?.includes("m1")).toBe(false);
+    expect(groups.find((g) => g.includes("m3"))).toEqual(["m3"]);
   });
 });
 
