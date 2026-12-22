@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { findMaterial } from "../../core/materials/library.ts";
 import { findSectionType } from "../../core/sections/library.ts";
+import { computeIndicativeChecks } from "../../core/checks/indicative.ts";
 import { validateProject } from "../../core/validator/validator.ts";
 import { analyzeProject } from "../../solver/analyze.ts";
 import { EXAMPLES } from "../examples.ts";
@@ -127,11 +128,11 @@ describe("steel truss bridge example", () => {
     expect(roadLoads).toHaveLength(roadMembers.length);
     expect(nodalLoads).toHaveLength(2);
 
-    // The road load is heavier than the original 10 kN/m and acts downwards.
+    // The flat road load acts downwards.
     for (const load of roadLoads) {
       if (load.kind !== "member-udl") continue;
-      expect(load.q).toBeGreaterThanOrEqual(30000);
-      expect(load.qy).toBe(-load.q!);
+      expect(load.q).toBe(8000);
+      expect(load.qy).toBe(-8000);
       expect(load.angle).toBe(-90);
       const member = memberById.get(load.memberId)!;
       expect(member).toBeDefined();
@@ -156,7 +157,8 @@ describe("steel truss bridge example", () => {
       if (load.kind !== "nodal") continue;
       expect(load.fx).toBe(0);
       expect(load.mz).toBe(0);
-      expect(load.fy).toBeLessThan(0);
+      if (load.nodeId === "T10") expect(load.fy).toBe(-20000);
+      if (load.nodeId === "B10") expect(load.fy).toBe(-30000);
     }
   });
 
@@ -192,5 +194,13 @@ describe("steel truss bridge example", () => {
     }, 0);
     const totalVertical = result.reactions.reduce((sum, r) => sum + r.fy, 0);
     expect(totalVertical).toBeCloseTo(roadLoad + nodalLoad + selfWeight, 1);
+  });
+
+  test("passes all indicative checks (stress and deflection)", () => {
+    const result = analyzeProject(project);
+    const checks = computeIndicativeChecks(project, result);
+    expect(checks.allStressOk).toBe(true);
+    expect(checks.allDeflectionOk).toBe(true);
+    expect(checks.maxUtilization).toBeLessThan(1);
   });
 });

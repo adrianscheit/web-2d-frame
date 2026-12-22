@@ -98,8 +98,8 @@ function portalFrame(): Project {
  * section (HEB200), the verticals use HEA100 and the diagonals use a hollow
  * RHS100x100x5 section.
  *
- * The road carries a heavy 50 kN/m downward load, and midspan point loads on
- * the top and bottom chords model mounted equipment and hanging installations.
+ * The road carries an 8 kN/m downward load, and midspan point loads on the top
+ * and bottom chords model mounted equipment and hanging installations.
  */
 function steelTrussBridge(): Project {
   const p = createEmptyProject("Steel truss bridge");
@@ -112,11 +112,12 @@ function steelTrussBridge(): Project {
   const verticalSection = "HEA100";
   const diagonalSection = "RHS100x100x5";
 
-  // Heavy deck load (5 × the original 10 kN/m) plus concentrated midspan loads
+  // Moderately reduced loads so the indicative checks (stress and L/250
+  // deflection) pass comfortably: a light deck load plus midspan point loads
   // for equipment mounted on the top chord and installations hanging below.
-  const deckLoad = 50000; // N/m
-  const topEquipmentLoad = 100000; // N downward at the top chord midspan
-  const bottomEquipmentLoad = 150000; // N downward at the bottom chord midspan
+  const deckLoad = 8000; // N/m
+  const topEquipmentLoad = 20000; // N downward at the top chord midspan
+  const bottomEquipmentLoad = 30000; // N downward at the bottom chord midspan
 
   // Parabolic arch profile: zero at both supports, tallest at midspan.
   const archY = (station: number, height: number) => {
@@ -180,7 +181,7 @@ function steelTrussBridge(): Project {
     { nodeId: `S${panels}`, kind: "roller" },
   ];
 
-  // 50 kN/m downward load on the flat road deck.
+  // 8 kN/m downward load on the flat road deck.
   for (let i = 0; i < panels; i++) {
     p.loads.push({
       kind: "member-udl",
