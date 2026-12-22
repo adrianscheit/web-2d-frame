@@ -53,12 +53,12 @@ src/
 
 * **Material** (`id`, `name`, `standard`, `E`, `fy` or `fck`, `density`)
 * **SectionType** (`id`, `name`, `shape`: `'I' | 'RHS' | 'RECT'`, `A`, `Iz`, `Wz`, `dimensions`)
-* Built-in libraries are included, and every used or user-defined material/section is embedded in the project JSON so libraries can be imported from other project files. There is no "family" grouping concept.
+* Built-in libraries are the base. Project entries either extend the base (custom) or override a built-in id (customized, marked in the dialogs). The project JSON embeds used built-ins and keeps all custom/customized project items; unused unmodified built-in copies are dropped on save. Materials and sections can be imported from another project JSON file (custom/customized entries only). There is no "family" grouping concept.
 
 ## 6. UI / UX Guidelines
 
 * **Simplified Ribbon menu** (MS Word/Outlook style):
-  * **File:** New, Load, Save, **Project Options** (display units, gravity constant $g$, and self-weight toggle — enabled by default and saved per project), separate **Materials** and **Sections** library dialogs.
+  * **File:** New, Load, Save, **Project Options** (display units, gravity constant $g$, and self-weight toggle — enabled by default and saved per project), separate **Materials** and **Sections** library dialogs (used items marked, built-in items editable as customized overrides), and **Import Materials/Sections** from another project file.
   * **Draw / Edit:** implicit Select default (nodes draggable by default; pan via middle mouse/Space/two-finger touch), Members (drag or click-click with live preview), Properties (Material + Section defaults, connected members with editable angles at nodes, read-only rigid-group angles, rigid-group editing), Support (existing nodes, or creates a new node at the clicked point), Loads (nodal on nodes and member loads on members, with angle/distribution), history, view. Grid/labels/loads are always shown; Esc cancels and returns to Select; invalid clicks in a tool are ignored.
   * **Solver:** Run solver and progress modal.
   * **Results:** Reactions are always visible with results. The Diagrams selector offers $N$, $T$, $M$, Displacement, Deformed Shape (default) and Indicative Checks (there is no "None" option and no separate Reactions toggle). Displacement diagrams are sampled from the exact Euler–Bernoulli elastic curve stored per member. Indicative checks are shown directly on member labels as colorized multi-line text (educational only — NOT a full Eurocode design check), with no dialog or table.

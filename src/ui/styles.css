@@ -676,6 +676,57 @@ body,
   color: var(--muted);
 }
 
+.lib-item__head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.lib-badges {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+.lib-badge {
+  font-size: 0.65rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.lib-badge--used {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+}
+
+.lib-badge--customized {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+.lib-badge--custom {
+  background: #dbeafe;
+  color: #1e40af;
+  border-color: #93c5fd;
+}
+
+.lib-item__actions,
+.lib-form-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.lib-item__actions {
+  margin-top: 0.2rem;
+}
+
 .lib-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));

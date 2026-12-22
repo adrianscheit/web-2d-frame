@@ -33,6 +33,7 @@ export interface RibbonCallbacks {
   onToolChange(tool: Tool): void;
   onMaterials(): void;
   onSections(): void;
+  onImportLibrary(): void;
   onQuantities(): void;
   onDefaultMaterialChange(materialId: string): void;
   onDefaultSectionChange(sectionTypeId: string): void;
@@ -99,10 +100,17 @@ export function renderRibbon(
         button("🧱 Materials", callbacks.onMaterials, {
           class: "btn btn--ribbon",
           title: "Open the material library to view or add materials.",
+          attrs: { "data-action": "materials" },
         }),
         button("📐 Sections", callbacks.onSections, {
           class: "btn btn--ribbon",
           title: "Open the section library to view or add section types.",
+          attrs: { "data-action": "sections" },
+        }),
+        button("📥 Import Materials/Sections", callbacks.onImportLibrary, {
+          class: "btn btn--ribbon",
+          title: "Import custom or customized materials and sections from another project JSON file.",
+          attrs: { "data-action": "import-library" },
         }),
       ),
       group(

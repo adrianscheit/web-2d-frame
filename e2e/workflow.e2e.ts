@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 
 /** Dismiss the startup welcome dialog with its close button. */
 async function dismissWelcome(page: Page): Promise<void> {
@@ -283,11 +284,11 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
 
   // Materials and Sections libraries live in the File tab.
   await page.locator('[data-tab="file"]').click();
-  await ribbon.getByRole("button", { name: /Materials/ }).click();
+  await ribbon.locator('[data-action="materials"]').click();
   await expect(page.locator(".modal")).toContainText("Materials");
   await page.locator(".modal").getByRole("button", { name: "Done" }).click();
   await expect(page.locator(".modal")).toBeHidden();
-  await ribbon.getByRole("button", { name: /Sections/ }).click();
+  await ribbon.locator('[data-action="sections"]').click();
   await expect(page.locator(".modal")).toContainText("Sections");
   await page.locator(".modal").getByRole("button", { name: "Done" }).click();
   await expect(page.locator(".modal")).toBeHidden();
@@ -750,5 +751,146 @@ test("member mass is shown in properties and empty-canvas drag pans in Select mo
   await expect(panel).toBeHidden();
   await page.mouse.click(cx - 120, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+});
+
+
+test("library dialogs mark used items, allow editing built-ins and keep customized items on save", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const welcome = page.locator(".modal");
+  await welcome.locator('[data-action="welcome-example"]').click();
+  const exampleModal = page.locator(".modal");
+  await exampleModal.locator('[data-action="example-simply-supported-beam"]').click();
+  await expect(exampleModal).toBeHidden();
+
+  await page.locator('[data-tab="file"]').click();
+  await page.locator("#ribbon-panel").locator('[data-action="materials"]').click();
+  const modal = page.locator(".modal");
+  await expect(modal).toBeVisible();
+
+  // S235 is used by the beam, S355/S420 are not.
+  await expect(modal.locator('[data-material-id="steel-S235"]')).toHaveAttribute("data-used", "true");
+  await expect(modal.locator('[data-material-id="steel-S235"]')).toContainText("used");
+  await expect(modal.locator('[data-material-id="steel-S355"]')).toHaveAttribute("data-used", "false");
+  await expect(modal.locator('[data-material-id="steel-S355"]')).toHaveAttribute("data-origin", "builtin");
+
+  // Edit the used built-in S235 → customized project override.
+  await modal.locator('[data-material-id="steel-S235"]').locator('[data-action="edit-material"]').click();
+  await expect(modal.locator('[data-prop="material-E"]')).toHaveValue("210000");
+  await modal.locator('[data-prop="material-E"]').fill("200000");
+  await modal.getByRole("button", { name: /Save changes/ }).click();
+  await expect(modal.locator('[data-material-id="steel-S235"]')).toHaveAttribute("data-origin", "customized");
+  await expect(modal.locator('[data-material-id="steel-S235"]')).toContainText("customized");
+  await expect(
+    modal.locator('[data-material-id="steel-S235"]').locator('[data-action="reset-material"]'),
+  ).toBeVisible();
+
+  // Also customize an unused built-in S355 → it must persist in the saved file.
+  await modal.locator('[data-material-id="steel-S355"]').locator('[data-action="edit-material"]').click();
+  await modal.locator('[data-prop="material-E"]').fill("200000");
+  await modal.getByRole("button", { name: /Save changes/ }).click();
+  await expect(modal.locator('[data-material-id="steel-S355"]')).toHaveAttribute("data-origin", "customized");
+  await modal.getByRole("button", { name: "Done" }).click();
+  await expect(modal).toBeHidden();
+
+  // Sections dialog marks the used HEA 200 and lets the user edit it.
+  await page.locator("#ribbon-panel").locator('[data-action="sections"]').click();
+  const sectionsModal = page.locator(".modal");
+  await expect(sectionsModal.locator('[data-section-id="HEA200"]')).toHaveAttribute("data-used", "true");
+  await expect(sectionsModal.locator('[data-section-id="HEA200"]')).toContainText("used");
+  await expect(sectionsModal.locator('[data-section-id="RHS100x100x5"]')).toHaveAttribute("data-used", "false");
+  await sectionsModal.locator('[data-section-id="HEA200"]').locator('[data-action="edit-section"]').click();
+  await sectionsModal.locator('[data-prop="section-Wz"]').fill("400");
+  await sectionsModal.getByRole("button", { name: /Save changes/ }).click();
+  await expect(sectionsModal.locator('[data-section-id="HEA200"]')).toHaveAttribute("data-origin", "customized");
+  await sectionsModal.getByRole("button", { name: "Done" }).click();
+  await expect(sectionsModal).toBeHidden();
+
+  // Saving embeds used built-ins and keeps customized project items, but skips
+  // unused unmodified built-ins.
+  const downloadPromise = page.waitForEvent("download");
+  await page.locator("#ribbon-panel").getByRole("button", { name: /💾 Save/ }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  if (!path) throw new Error("Save download has no path");
+  const saved = JSON.parse(await readFile(path, "utf8")) as {
+    materials: { id: string; E: number }[];
+    sectionTypes: { id: string }[];
+  };
+  const materialIds = saved.materials.map((m) => m.id);
+  expect(materialIds).toContain("steel-S235");
+  expect(materialIds).toContain("steel-S355");
+  expect(saved.materials.find((m) => m.id === "steel-S235")?.E).toBe(200e9);
+  expect(materialIds).not.toContain("steel-S420");
+  expect(saved.sectionTypes.map((s) => s.id)).toContain("HEA200");
+  expect(saved.sectionTypes.map((s) => s.id)).not.toContain("RHS100x100x5");
+});
+
+test("File menu imports materials and sections from another project file", async ({ page }) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="file"]').click();
+
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.locator("#ribbon-panel").locator('[data-action="import-library"]').click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles({
+    name: "other.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        schemaVersion: 1,
+        name: "Other project",
+        nodes: [],
+        members: [],
+        materials: [
+          {
+            id: "custom-material-1",
+            name: "ImportedMat",
+            standard: "custom",
+            E: 1e11,
+            fy: 2e8,
+            density: 1500,
+          },
+        ],
+        sectionTypes: [
+          {
+            id: "custom-section-1",
+            name: "ImportedSec",
+            shape: "RECT",
+            A: 0.1,
+            Iz: 1e-4,
+            Wz: 1e-3,
+            dimensions: { b: 0.2, h: 0.5 },
+          },
+        ],
+      }),
+    ),
+  });
+
+  await expect(page.locator("#status-bar")).toContainText(
+    "Imported 1 material(s) and 1 section(s) from other.json",
+  );
+
+  await page.locator("#ribbon-panel").locator('[data-action="materials"]').click();
+  const materialsModal = page.locator(".modal");
+  await expect(materialsModal.locator('[data-material-id="custom-material-1"]')).toContainText(
+    "ImportedMat",
+  );
+  await expect(materialsModal.locator('[data-material-id="custom-material-1"]')).toHaveAttribute(
+    "data-origin",
+    "custom",
+  );
+  await materialsModal.getByRole("button", { name: "Done" }).click();
+  await expect(materialsModal).toBeHidden();
+
+  await page.locator("#ribbon-panel").locator('[data-action="sections"]').click();
+  const sectionsModal = page.locator(".modal");
+  await expect(sectionsModal.locator('[data-section-id="custom-section-1"]')).toContainText(
+    "ImportedSec",
+  );
+  await sectionsModal.getByRole("button", { name: "Done" }).click();
+  await expect(sectionsModal).toBeHidden();
 });
 

@@ -843,6 +843,61 @@ async function sectionsLibrary(): Promise<void> {
   }
 }
 
+/**
+ * Import custom / customized materials and sections from another project JSON
+ * file into the current project library. Base built-ins are already available
+ * everywhere, so only project-defined entries are imported.
+ */
+async function importLibrary(): Promise<void> {
+  const file = await pickTextFile();
+  if (!file) return;
+  let source: Project;
+  try {
+    source = parseProjectJson(file.text);
+  } catch (error) {
+    await alertDialog(
+      modalHost,
+      "Import failed",
+      error instanceof Error ? error.message : String(error),
+    );
+    return;
+  }
+  const library = editing.extractProjectLibrary(source);
+  if (library.materials.length === 0 && library.sectionTypes.length === 0) {
+    await alertDialog(
+      modalHost,
+      "Nothing to import",
+      `${file.name} contains no custom or customized materials/sections.`,
+    );
+    return;
+  }
+  const conflicts = editing.countLibraryConflicts(project, library);
+  if (conflicts > 0) {
+    const ok = await confirmDialog(
+      modalHost,
+      "Replace project items?",
+      `${file.name} defines ${conflicts} item(s) that already exist in this project with different values. Replace them with the imported definitions?`,
+      "Import & replace",
+      "Cancel",
+    );
+    if (!ok) return;
+  }
+  const before = structuredClone(project);
+  const result = editing.mergeProjectLibrary(project, library);
+  const importedMaterials = result.addedMaterials + result.updatedMaterials;
+  const importedSections = result.addedSections + result.updatedSections;
+  if (importedMaterials === 0 && importedSections === 0) {
+    setStatus(`Library already matches ${file.name}`);
+    return;
+  }
+  history.push(before);
+  markDirty();
+  refresh();
+  setStatus(
+    `Imported ${importedMaterials} material(s) and ${importedSections} section(s) from ${file.name}`,
+  );
+}
+
 function computeDeformationScale(p: Project, result: SolverResult): number {
   const maxDisplacement = Math.max(
     result.maxDisplacement,
@@ -938,6 +993,7 @@ const ribbonCallbacks: RibbonCallbacks = {
   },
   onMaterials: () => void materialsLibrary(),
   onSections: () => void sectionsLibrary(),
+  onImportLibrary: () => void importLibrary(),
   onQuantities: () => openQuantitiesDialog(modalHost, project),
   onDefaultMaterialChange: (id) => {
     materialId = id;

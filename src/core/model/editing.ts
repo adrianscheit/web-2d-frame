@@ -4,11 +4,19 @@
  * Implements domain rules from AGENTIC.md §4: automatic member splitting when
  * connecting mid-span, orphan-node cleanup, and rigid connection groups.
  */
-import type { Member, MemberLoad, MemberLoadDistribution, Node, Project } from "./types.ts";
+import type {
+  Material,
+  Member,
+  MemberLoad,
+  MemberLoadDistribution,
+  Node,
+  Project,
+  SectionType,
+} from "./types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "./types.ts";
 import { angleToDirection } from "./angles.ts";
-import { BUILTIN_MATERIALS } from "../materials/library.ts";
-import { BUILTIN_SECTION_TYPES } from "../sections/library.ts";
+import { findMaterial } from "../materials/library.ts";
+import { findSectionType } from "../sections/library.ts";
 
 export interface Point {
   x: number;
@@ -677,27 +685,197 @@ export function setMemberUdl(project: Project, memberId: string, qy: number): vo
   });
 }
 
-/** Embed all used built-in materials and section types into the project. */
+/** Where a library entry comes from relative to the built-in base library. */
+export type LibraryOrigin = "builtin" | "customized" | "custom";
+
+function closeEnough(a: number | undefined, b: number | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  const scale = Math.max(1, Math.abs(a), Math.abs(b));
+  return Math.abs(a - b) <= 1e-9 * scale;
+}
+
+function materialsEqual(a: Material, b: Material): boolean {
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    (a.standard ?? "") === (b.standard ?? "") &&
+    closeEnough(a.E, b.E) &&
+    closeEnough(a.fy, b.fy) &&
+    closeEnough(a.fck, b.fck) &&
+    closeEnough(a.density, b.density)
+  );
+}
+
+function dimensionsEqual(a: Record<string, number>, b: Record<string, number>): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((key) => closeEnough(a[key], b[key]));
+}
+
+function sectionsEqual(a: SectionType, b: SectionType): boolean {
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.shape === b.shape &&
+    closeEnough(a.A, b.A) &&
+    closeEnough(a.Iz, b.Iz) &&
+    closeEnough(a.Wz, b.Wz) &&
+    dimensionsEqual(a.dimensions, b.dimensions)
+  );
+}
+
+/**
+ * Built-in base entries are `"builtin"`; a project entry with a built-in id but
+ * different values is a `"customized"` override; any other id is `"custom"`.
+ */
+export function materialOrigin(material: Material): LibraryOrigin {
+  const builtin = findMaterial(material.id);
+  if (!builtin) return "custom";
+  return materialsEqual(material, builtin) ? "builtin" : "customized";
+}
+
+/** Section counterpart of {@link materialOrigin}. */
+export function sectionOrigin(section: SectionType): LibraryOrigin {
+  const builtin = findSectionType(section.id);
+  if (!builtin) return "custom";
+  return sectionsEqual(section, builtin) ? "builtin" : "customized";
+}
+
+/** Material ids referenced by at least one member. */
+export function usedMaterialIds(project: Pick<Project, "members">): Set<string> {
+  return new Set(project.members.map((m) => m.materialId));
+}
+
+/** Section type ids referenced by at least one member. */
+export function usedSectionTypeIds(project: Pick<Project, "members">): Set<string> {
+  return new Set(project.members.map((m) => m.sectionTypeId));
+}
+
+function cloneMaterial(material: Material): Material {
+  return { ...material };
+}
+
+function cloneSection(section: SectionType): SectionType {
+  return { ...section, dimensions: { ...section.dimensions } };
+}
+/** Project-defined library entries (custom or customized) imported from a file. */
+export interface ImportedLibrary {
+  materials: Material[];
+  sectionTypes: SectionType[];
+}
+
+export interface LibraryMergeResult {
+  addedMaterials: number;
+  updatedMaterials: number;
+  addedSections: number;
+  updatedSections: number;
+}
+
+/**
+ * Select the entries that extend or customize the built-in library. Unmodified
+ * built-in copies are skipped because every project already has the base library.
+ */
+export function extractProjectLibrary(
+  source: Pick<Project, "materials" | "sectionTypes">,
+): ImportedLibrary {
+  return {
+    materials: source.materials
+      .filter((m) => materialOrigin(m) !== "builtin")
+      .map(cloneMaterial),
+    sectionTypes: source.sectionTypes
+      .filter((s) => sectionOrigin(s) !== "builtin")
+      .map(cloneSection),
+  };
+}
+
+/** Count imported entries that would replace a differently defined project entry. */
+export function countLibraryConflicts(
+  target: Pick<Project, "materials" | "sectionTypes">,
+  library: ImportedLibrary,
+): number {
+  let count = 0;
+  for (const material of library.materials) {
+    const existing = target.materials.find((m) => m.id === material.id);
+    if (existing && !materialsEqual(existing, material)) count++;
+  }
+  for (const section of library.sectionTypes) {
+    const existing = target.sectionTypes.find((s) => s.id === section.id);
+    if (existing && !sectionsEqual(existing, section)) count++;
+  }
+  return count;
+}
+
+/** Merge imported project library entries into `target` (imported wins on id). */
+export function mergeProjectLibrary(target: Project, library: ImportedLibrary): LibraryMergeResult {
+  const result: LibraryMergeResult = {
+    addedMaterials: 0,
+    updatedMaterials: 0,
+    addedSections: 0,
+    updatedSections: 0,
+  };
+  for (const material of library.materials) {
+    const incoming = cloneMaterial(material);
+    const index = target.materials.findIndex((m) => m.id === incoming.id);
+    if (index < 0) {
+      target.materials.push(incoming);
+      result.addedMaterials++;
+    } else if (!materialsEqual(target.materials[index]!, incoming)) {
+      target.materials[index] = incoming;
+      result.updatedMaterials++;
+    }
+  }
+  for (const section of library.sectionTypes) {
+    const incoming = cloneSection(section);
+    const index = target.sectionTypes.findIndex((s) => s.id === incoming.id);
+    if (index < 0) {
+      target.sectionTypes.push(incoming);
+      result.addedSections++;
+    } else if (!sectionsEqual(target.sectionTypes[index]!, incoming)) {
+      target.sectionTypes[index] = incoming;
+      result.updatedSections++;
+    }
+  }
+  return result;
+}
+
+/**
+ * Prepare the embedded project library before saving:
+ * - keep project items (custom entries and customized built-in overrides) so
+ *   they persist and remain the project default,
+ * - embed built-in items used by members so the file is self-contained,
+ * - drop unused, unmodified built-in copies.
+ */
 export function embedUsedLibrary(project: Project): void {
+  const usedMaterials = usedMaterialIds(project);
+  const usedSections = usedSectionTypeIds(project);
+
+  project.materials = project.materials.filter(
+    (m) => usedMaterials.has(m.id) || materialOrigin(m) !== "builtin",
+  );
+  project.sectionTypes = project.sectionTypes.filter(
+    (s) => usedSections.has(s.id) || sectionOrigin(s) !== "builtin",
+  );
+
   const materialIds = new Set(project.materials.map((m) => m.id));
   const sectionIds = new Set(project.sectionTypes.map((s) => s.id));
-
-  for (const member of project.members) {
-    if (!materialIds.has(member.materialId)) {
-      const material = BUILTIN_MATERIALS.find((m) => m.id === member.materialId);
-      if (material) {
-        project.materials.push({ ...material });
-        materialIds.add(material.id);
-      }
+  for (const id of usedMaterials) {
+    if (materialIds.has(id)) continue;
+    const material = findMaterial(id);
+    if (material) {
+      project.materials.push(cloneMaterial(material));
+      materialIds.add(id);
     }
-    if (!sectionIds.has(member.sectionTypeId)) {
-      const section = BUILTIN_SECTION_TYPES.find((s) => s.id === member.sectionTypeId);
-      if (section) {
-        project.sectionTypes.push({ ...section, dimensions: { ...section.dimensions } });
-        sectionIds.add(section.id);
-      }
+  }
+  for (const id of usedSections) {
+    if (sectionIds.has(id)) continue;
+    const section = findSectionType(id);
+    if (section) {
+      project.sectionTypes.push(cloneSection(section));
+      sectionIds.add(id);
     }
   }
 }
+
 
 

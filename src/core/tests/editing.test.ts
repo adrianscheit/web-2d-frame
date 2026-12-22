@@ -4,13 +4,17 @@ import {
   addPairToRigidGroup,
   addToRigidGroup,
   breakRigidGroup,
+  countLibraryConflicts,
   createRigidGroup,
   createRigidGroupFromMembers,
   embedUsedLibrary,
   ensureNodeAt,
+  extractProjectLibrary,
   findMemberNear,
+  materialOrigin,
   memberLoadValues,
   mergeCoincidentNodes,
+  mergeProjectLibrary,
   moveNode,
   nextId,
   removeFromRigidGroup,
@@ -18,11 +22,14 @@ import {
   removeNode,
   removePairFromRigidGroup,
   resolvedGroups,
+  sectionOrigin,
   setMemberAngleAtNode,
   setMemberLoad,
   setMemberUdl,
   setRigidGroups,
   splitMember,
+  usedMaterialIds,
+  usedSectionTypeIds,
 } from "../model/editing.ts";
 import {
   addMember,
@@ -32,6 +39,8 @@ import {
   makeProject,
   simplySupportedBeam,
 } from "../../test/fixtures.ts";
+import { BUILTIN_MATERIALS } from "../materials/library.ts";
+import { BUILTIN_SECTION_TYPES } from "../sections/library.ts";
 
 describe("editing helpers", () => {
   test("nextId increments the numeric suffix", () => {
@@ -234,6 +243,105 @@ describe("library embedding", () => {
     embedUsedLibrary(p);
     embedUsedLibrary(p);
     expect(p.materials.filter((m) => m.id === "steel-S235")).toHaveLength(1);
+  });
+
+  test("embedUsedLibrary drops unused built-in copies but keeps project items", () => {
+    const p = simplySupportedBeam(4);
+    const builtinS355 = BUILTIN_MATERIALS.find((m) => m.id === "steel-S355")!;
+    const builtinRhs = BUILTIN_SECTION_TYPES.find((s) => s.id === "RHS100x100x5")!;
+    p.materials.push({ ...builtinS355 }, { id: "custom-material-1", name: "Mine", E: 1e11, fy: 1e8, density: 1000 }, {
+      id: "steel-S420",
+      name: "S420",
+      standard: "EN 10025-2",
+      E: 200e9,
+      fy: 420e6,
+      density: 7850,
+    });
+    p.sectionTypes.push(
+      { ...builtinRhs, dimensions: { ...builtinRhs.dimensions } },
+      { id: "custom-section-1", name: "Mine", shape: "RECT", A: 0.1, Iz: 1e-4, Wz: 1e-3, dimensions: {} },
+    );
+
+    embedUsedLibrary(p);
+
+    // Used built-ins are embedded.
+    expect(p.materials.some((m) => m.id === "steel-S235")).toBe(true);
+    expect(p.sectionTypes.some((s) => s.id === "HEA200")).toBe(true);
+    // Unused unmodified built-in copies are dropped.
+    expect(p.materials.some((m) => m.id === "steel-S355")).toBe(false);
+    expect(p.sectionTypes.some((s) => s.id === "RHS100x100x5")).toBe(false);
+    // Custom entries and customized built-in overrides persist.
+    expect(p.materials.some((m) => m.id === "custom-material-1")).toBe(true);
+    expect(p.materials.find((m) => m.id === "steel-S420")?.E).toBe(200e9);
+    expect(p.sectionTypes.some((s) => s.id === "custom-section-1")).toBe(true);
+  });
+});
+
+describe("library origins, usage and import", () => {
+  test("materialOrigin distinguishes builtin, customized and custom", () => {
+    const builtin = BUILTIN_MATERIALS.find((m) => m.id === "steel-S235")!;
+    expect(materialOrigin({ ...builtin })).toBe("builtin");
+    expect(materialOrigin({ ...builtin, E: 190e9 })).toBe("customized");
+    expect(materialOrigin({ id: "my-mat", name: "My mat", E: 1e11, fy: 1e8, density: 1000 })).toBe(
+      "custom",
+    );
+  });
+
+  test("sectionOrigin distinguishes builtin, customized and custom", () => {
+    const builtin = BUILTIN_SECTION_TYPES.find((s) => s.id === "HEA200")!;
+    expect(sectionOrigin({ ...builtin, dimensions: { ...builtin.dimensions } })).toBe("builtin");
+    expect(sectionOrigin({ ...builtin, Wz: builtin.Wz * 1.1, dimensions: { ...builtin.dimensions } })).toBe(
+      "customized",
+    );
+    expect(
+      sectionOrigin({ id: "my-sec", name: "My sec", shape: "RECT", A: 0.1, Iz: 1e-4, Wz: 1e-3, dimensions: {} }),
+    ).toBe("custom");
+  });
+
+  test("used id helpers reflect member references", () => {
+    const p = simplySupportedBeam(4);
+    expect([...usedMaterialIds(p)]).toEqual(["steel-S235"]);
+    expect([...usedSectionTypeIds(p)]).toEqual(["HEA200"]);
+  });
+
+  test("extractProjectLibrary keeps only custom and customized entries", () => {
+    const p = simplySupportedBeam(4);
+    const builtinMat = BUILTIN_MATERIALS.find((m) => m.id === "steel-S235")!;
+    const builtinSec = BUILTIN_SECTION_TYPES.find((s) => s.id === "HEA200")!;
+    p.materials.push(
+      { ...builtinMat },
+      { id: "custom-material-1", name: "Mine", E: 1e11, fy: 1e8, density: 1000 },
+      { ...builtinMat, id: "steel-S355", fy: 300e6 },
+    );
+    p.sectionTypes.push(
+      { ...builtinSec, dimensions: { ...builtinSec.dimensions } },
+      { id: "custom-section-1", name: "Mine", shape: "RECT", A: 0.1, Iz: 1e-4, Wz: 1e-3, dimensions: {} },
+    );
+    const library = extractProjectLibrary(p);
+    expect(library.materials.map((m) => m.id)).toEqual(["custom-material-1", "steel-S355"]);
+    expect(library.sectionTypes.map((s) => s.id)).toEqual(["custom-section-1"]);
+  });
+
+  test("mergeProjectLibrary adds new items, updates conflicts and counts both", () => {
+    const target = simplySupportedBeam(4);
+    target.materials.push({ id: "steel-S355", name: "S355", E: 210e9, fy: 355e6, density: 7850 });
+    const library = {
+      materials: [
+        { id: "steel-S355", name: "S355", E: 200e9, fy: 355e6, density: 7850 },
+        { id: "custom-material-9", name: "Other", E: 1e11, fy: 1e8, density: 900 },
+      ],
+      sectionTypes: [
+        { id: "HEA200", name: "HEA 200", shape: "I" as const, A: 5.38e-3, Iz: 3.692e-5, Wz: 4e-4, dimensions: {} },
+      ],
+    };
+    expect(countLibraryConflicts(target, library)).toBe(1);
+    const result = mergeProjectLibrary(target, library);
+    expect(result.addedMaterials).toBe(1);
+    expect(result.updatedMaterials).toBe(1);
+    expect(target.materials.find((m) => m.id === "steel-S355")?.E).toBe(200e9);
+    // Re-importing the same library changes nothing.
+    const again = mergeProjectLibrary(target, library);
+    expect(again.addedMaterials + again.updatedMaterials).toBe(0);
   });
 });
 
