@@ -35,3 +35,77 @@ export function localEquivalentLoads(qx: number, qy: number, L: number): number[
 export function selfWeightQy(density: number, area: number, g: number): number {
   return -density * area * g;
 }
+
+export type LoadDistribution = "uniform" | "linear" | "triangular";
+
+/** Distribution shape factor along t ∈ [0, 1] from I to J. */
+export function distributionFactor(distribution: LoadDistribution, t: number): number {
+  if (distribution === "linear") return 1 - t;
+  if (distribution === "triangular") return t;
+  return 1;
+}
+
+/** Mean shape factor used for approximate diagram totals. */
+export function distributionAverage(distribution: LoadDistribution): number {
+  return distribution === "uniform" ? 1 : 0.5;
+}
+
+/** Decompose general global distributed components into local axial/transverse. */
+export function distributedLocalComponents(
+  qxGlobal: number,
+  qyGlobal: number,
+  c: number,
+  s: number,
+): { qx: number; qy: number } {
+  return {
+    qx: qxGlobal * c + qyGlobal * s,
+    qy: -qxGlobal * s + qyGlobal * c,
+  };
+}
+
+/**
+ * Consistent local nodal loads for a linearly varying distributed load.
+ * Uses Simpson integration of the Euler–Bernoulli shape functions.
+ */
+export function localEquivalentLoadsVariable(
+  qxAt: (t: number) => number,
+  qyAt: (t: number) => number,
+  L: number,
+): number[] {
+  const result = [0, 0, 0, 0, 0, 0];
+  const intervals = 20;
+  const dt = 1 / intervals;
+  const integrand = (t: number): number[] => {
+    const qx = qxAt(t);
+    const qy = qyAt(t);
+    const n1 = 1 - t;
+    const n2 = 1 - 3 * t * t + 2 * t * t * t;
+    const n3 = L * (t - 2 * t * t + t * t * t);
+    const n4 = t;
+    const n5 = 3 * t * t - 2 * t * t * t;
+    const n6 = L * (-t * t + t * t * t);
+    return [qx * n1, qy * n2, qy * n3, qx * n4, qy * n5, qy * n6];
+  };
+  for (let i = 0; i <= intervals; i++) {
+    const t = i * dt;
+    const weight = i === 0 || i === intervals ? 1 : i % 2 === 1 ? 4 : 2;
+    const f = integrand(t);
+    for (let k = 0; k < 6; k++) result[k]! += weight * f[k]!;
+  }
+  const factor = (L * dt) / 3;
+  return result.map((value) => value * factor);
+}
+
+export function localEquivalentLoadsForDistribution(
+  qx: number,
+  qy: number,
+  L: number,
+  distribution: LoadDistribution,
+): number[] {
+  if (distribution === "uniform") return localEquivalentLoads(qx, qy, L);
+  return localEquivalentLoadsVariable(
+    (t) => qx * distributionFactor(distribution, t),
+    (t) => qy * distributionFactor(distribution, t),
+    L,
+  );
+}

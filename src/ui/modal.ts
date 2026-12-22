@@ -32,7 +32,11 @@ export class ModalHost {
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       const top = this.modals[this.modals.length - 1];
-      if (top && top.dismissible) top.close();
+      if (!top) return;
+      // Consume the event so the canvas editor does not also treat Escape as
+      // "cancel current tool" while a modal dialog is open.
+      event.stopImmediatePropagation();
+      if (top.dismissible) top.close();
     });
   }
 

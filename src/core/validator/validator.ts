@@ -7,7 +7,7 @@
  */
 import type { Project } from "../model/types.ts";
 import { mergeMaterials } from "../materials/library.ts";
-import { mergeSectionTypes } from "../families/library.ts";
+import { mergeSectionTypes } from "../sections/library.ts";
 
 export type IssueSeverity = "error" | "warning";
 

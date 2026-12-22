@@ -1,8 +1,11 @@
 /** Hit testing in world coordinates (nodes, members, supports, loads, arcs). */
 import type { Member, Node, Project, SupportKind } from "../core/model/types.ts";
 import { findMemberNear, findNodeNear, type MemberHit, type Point } from "../core/model/editing.ts";
+import { mergeMaterials } from "../core/materials/library.ts";
+import { mergeSectionTypes } from "../core/sections/library.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
 import { angleOf, distPointToSegment, rigidGroupArcs } from "../renderer/geometry.ts";
+import { memberLabelPosition, memberLabelText, memberLoadParams } from "../renderer/scene.ts";
 import type { Camera } from "../renderer/camera.ts";
 
 export interface RigidArcHit {
@@ -15,7 +18,34 @@ export function hitNode(project: Project, point: Point, camera: Camera, toleranc
 }
 
 export function hitMember(project: Project, point: Point, camera: Camera, tolerancePx = 8): MemberHit | null {
-  return findMemberNear(project, point, tolerancePx / camera.scale);
+  const direct = findMemberNear(project, point, tolerancePx / camera.scale);
+  if (direct) return direct;
+  // Member labels (material · section) are selectable together with the member.
+  const nodeById = new Map(project.nodes.map((n) => [n.id, n] as const));
+  const materialById = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
+  const sectionById = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
+  const screenPoint = camera.worldToScreen(point);
+  let best: MemberHit | null = null;
+  let bestDistance = Infinity;
+  for (const member of project.members) {
+    const a = nodeById.get(member.nodeI);
+    const b = nodeById.get(member.nodeJ);
+    if (!a || !b) continue;
+    const labelWorld = memberLabelPosition(a, b, camera);
+    const labelScreen = camera.worldToScreen(labelWorld);
+    const text = memberLabelText(project, member, materialById, sectionById);
+    const halfWidth = Math.max(24, text.length * 3.3);
+    const dx = Math.abs(screenPoint.x - labelScreen.x);
+    const dy = Math.abs(screenPoint.y - labelScreen.y);
+    if (dx <= halfWidth && dy <= 10) {
+      const distance = Math.hypot(dx, dy);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = { member, t: 0.5, point: labelWorld, distance: 0 };
+      }
+    }
+  }
+  return best;
 }
 
 export function nearestNodeDistance(project: Project, point: Point): number | null {
@@ -134,26 +164,39 @@ export function hitLoad(
       if (!member) continue;
       const a = nodeById.get(member.nodeI);
       const b = nodeById.get(member.nodeJ);
-      if (!a || !b || load.qy === 0) continue;
-      const dir = load.qy > 0 ? 1 : -1;
-      const offsetVec = { x: 0, y: -dir * offset };
-      const rectangle = [
-        a,
-        b,
-        { x: b.x + offsetVec.x, y: b.y + offsetVec.y },
-        { x: a.x + offsetVec.x, y: a.y + offsetVec.y },
-      ];
-      if (pointInPolygon(point, rectangle)) {
+      if (!a || !b) continue;
+      const { magnitude, angleDeg, distribution } = memberLoadParams(load);
+      if (magnitude === 0) continue;
+      const rad = (angleDeg * Math.PI) / 180;
+      const dir = { x: Math.cos(rad), y: Math.sin(rad) };
+      const samples = 10;
+      const base: Point[] = [];
+      const tail: Point[] = [];
+      for (let i = 0; i <= samples; i++) {
+        const t = i / samples;
+        const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        const factor =
+          distribution === "linear" ? 1 - t : distribution === "triangular" ? t : 1;
+        base.push(p);
+        tail.push({ x: p.x - dir.x * offset * factor, y: p.y - dir.y * offset * factor });
+      }
+      const polygon = [...base, ...tail.slice().reverse()];
+      if (pointInPolygon(point, polygon)) {
         best = { index, kind: "member-udl" };
         bestDistance = 0;
         continue;
       }
       for (let i = 0; i < 5; i++) {
         const t = (i + 0.5) / 5;
-        const x = a.x + (b.x - a.x) * t;
-        const y = a.y + (b.y - a.y) * t;
-        const from = { x, y: y - dir * offset };
-        const distance = distPointToSegment(point, from, { x, y });
+        const factor =
+          distribution === "linear" ? 1 - t : distribution === "triangular" ? t : 1;
+        if (factor <= 1e-6) continue;
+        const basePt = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        const from = {
+          x: basePt.x - dir.x * offset * factor,
+          y: basePt.y - dir.y * offset * factor,
+        };
+        const distance = distPointToSegment(point, from, basePt);
         if (distance <= bestDistance) {
           bestDistance = distance;
           best = { index, kind: "member-udl" };

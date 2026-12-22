@@ -9,12 +9,15 @@ A free, educational web application (TypeScript + WebGL2 + WebWorker) for design
 ## MVP Features
 
 * **Simplified Ribbon UI** (MS Word / Outlook style)
-  * **File:** New, Load, Save, **Project Options** (modal dialog for display units such as `m`, `mm`, `in`), and the privacy/disclaimer notice (no cookies, no user data sent or saved — everything stays in the browser).
-  * **Draw / Edit (merged):** Select, Pan, **Move Node**, Member, Support, Nodal Load, Member Load, Rigid Group, Undo / Redo (also `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`), Delete Selected, Zoom Fit, Material & Family Library, Family Config, and view toggles.
+  * **File:** New, Load, Save, **Project Options**, separate **Materials** and **Sections** libraries, and the privacy/disclaimer notice (no cookies, no user data sent or saved — everything stays in the browser).
+  * **Draw / Edit (merged):** grouped ribbon with **Select & Pan** (Select, Pan — nodes are draggable by default), **Beam / Member**, **Properties** (Material + Section defaults), **Support**, **Loads** (Nodal Load + Member Load), **Rigid Groups** (Add to rigid group, Remove from rigid group), History (Undo / Redo), Edit (Delete Selected) and View (Zoom Fit, Snap). Every operation has a tooltip. Pressing **Esc** cancels any active tool/operation and returns to **Select**.
+  * **Always-on canvas aids:** grid, labels and loads are always displayed (no view toggles). Labels show validation status indicators (✓ / ⚠ / ✕) and each member shows a selectable material · section label instead of technical IDs.
   * **Solver:** Run solver with progress modal, **Solver Settings** (configurable gravity constant $g$ for self-weight).
   * **Results:** Read-only view for deformed shape, reactions, $N/T/M$ diagrams, and indicative checks.
-* **Properties panel** (right side): shows **Default (new elements)** when nothing is selected, and switches to the full editable properties of the selected node, member, support or load (coordinates, support kind, material/section, UDL, load values, delete/split actions). Default vs selected states are visually distinct (badge + accent border).
-* **Fully editable elements:** nodes (drag/coordinates/support/loads), members (material/section/UDL/split/delete), supports (change kind, remove, **drag to move** to another node or mid-span), loads (select, edit, delete), rigid groups (drag/arc/break).
+* **Properties (left side panel + ribbon Properties group):** shows **Default (new elements)** when nothing is selected. Members use a pair of **Material** and **Section** selectors, and display their editable load model (magnitude, angle, distribution). Selected elements show editable properties (coordinates, support type, load magnitude/angle, delete/split actions) without technical IDs.
+* **Supports & rigid groups:** supports are selectable and their type is editable in Properties. Clicking a rigid-group arc around a vertex shows only that group's properties with editable member-end angles. Add/remove rigid connections work by dragging one member onto another member sharing a common vertex (otherwise an operation error is reported).
+* **Loads:** nodal loads have magnitude + angle; member loads have magnitude + angle + distribution (uniform/linear/triangular). All loads default to acting downward from the top (-90°). Selecting a member and clicking Member Load opens its dialog immediately.
+* **Node removal:** deleting a vertex between two collinear members with the same material and section removes the vertex support/load and joins the two members into one.
 * **Right-click context menu** on the canvas:
   * Empty space: draw member from here, add pin/roller/fixed support here, add nodal load here, add node here.
   * Node: set/remove support, add nodal load, move node, draw member from here, delete node.
@@ -35,9 +38,9 @@ A free, educational web application (TypeScript + WebGL2 + WebWorker) for design
   * Define independent **rigid connection groups** per node right on the canvas:
     * Rigidly connected members are visually joined by an **arc** around the node.
     * Hover an arc to highlight its group; drag a member to another member to create a group; drag a member onto an arc to join that group.
-* **"Families" Library**
-  * Clear separation between **Material** (`S235`, `S355`, `C25/30`, etc.) and **Family → Section Type** (`HEA`, `RHS`, concrete rectangle).
-  * Used and custom materials/families are embedded inside the project JSON so they can be reused or imported across projects.
+* **Materials & Sections Libraries (File tab)**
+  * Expanded built-in **Materials** (S235/S275/S355/S420, C20/25–C40/50, glulam/timber, aluminium) and **Sections** (HEA, HEB, IPE, RHS, SHS, RECT concrete rectangles with many sizes, each with its shape).
+  * Materials and sections are managed in separate dialogs; used and custom entries are embedded in the project JSON.
 * **Strict SI Under the Hood**
   * Project JSON, domain model, and solver always use **SI base units** (`m`, `N`, `N·m`, `Pa`, `m/s²`). Display units are converted only in the UI presentation layer.
 * **WebWorker Solver & Results Lifecycle**
@@ -98,7 +101,7 @@ src/core/              # pure TypeScript (no UI/WebGL)
   history.ts           # snapshot-based undo/redo history
   schema/              # JSON validation, migration, serialization
   materials/           # built-in material library
-  families/            # built-in family → section type library
+  sections/            # built-in section type library
   validator/           # live model validator
   checks/              # indicative Eurocode-inspired checks
 src/solver/            # direct stiffness solver classes, worker entry, unit tests
@@ -118,12 +121,12 @@ src/renderer/          # raw WebGL2 layer
 src/ui/                # ribbon UI, modals, editor interactions, import/export
   main.ts              # app orchestrator
   editor.ts            # canvas interaction (draw/split/rigid arcs/pan/zoom)
-  ribbon.ts            # ribbon tabs and buttons (File/Draw-Edit/Solver/Results)
-  properties-panel.ts   # selection-aware properties panel (default vs selected)
+  ribbon.ts            # ribbon tabs and grouped buttons (File/Draw-Edit/Solver/Results)
+  properties-panel.ts   # selection-aware left properties panel (nodes/members/supports/loads/rigid groups)
   context-menu.ts       # right-click context menu
   dialogs.ts           # project options, solver settings, progress, save prompt
   load-dialogs.ts       # nodal / member load dialogs
-  library-dialog.ts     # material & family library dialog
+  library-dialog.ts     # separate Materials and Sections library dialogs
   modal.ts / dom.ts    # modal system and DOM helpers
   units.ts             # presentation-only unit conversion
   io.ts                # JSON file import/export

@@ -4,9 +4,10 @@
  * Implements domain rules from AGENTIC.md §4: automatic member splitting when
  * connecting mid-span, orphan-node cleanup, and rigid connection groups.
  */
-import type { Member, Node, Project } from "./types.ts";
+import type { Member, MemberLoadDistribution, Node, Project } from "./types.ts";
+import { DEFAULT_LOAD_ANGLE_DEG } from "./types.ts";
 import { BUILTIN_MATERIALS } from "../materials/library.ts";
-import { BUILTIN_FAMILIES, BUILTIN_SECTION_TYPES } from "../families/library.ts";
+import { BUILTIN_SECTION_TYPES } from "../sections/library.ts";
 
 export interface Point {
   x: number;
@@ -116,7 +117,14 @@ export function splitMember(project: Project, memberId: string, point: Point): N
   const udls = project.loads.filter((l) => l.kind === "member-udl" && l.memberId === memberId);
   for (const load of udls) {
     if (load.kind === "member-udl") {
-      project.loads.push({ kind: "member-udl", memberId: newMember.id, qy: load.qy });
+      project.loads.push({
+        kind: "member-udl",
+        memberId: newMember.id,
+        qy: load.qy,
+        ...(load.q !== undefined ? { q: load.q } : {}),
+        ...(load.angle !== undefined ? { angle: load.angle } : {}),
+        ...(load.distribution !== undefined ? { distribution: load.distribution } : {}),
+      });
     }
   }
 
@@ -219,9 +227,93 @@ export function removeMember(project: Project, memberId: string): void {
   removeOrphanNodes(project);
 }
 
+function collinearThroughNode(node: Node, a: Node, b: Node): boolean {
+  const v1 = { x: a.x - node.x, y: a.y - node.y };
+  const v2 = { x: b.x - node.x, y: b.y - node.y };
+  const len1 = Math.hypot(v1.x, v1.y);
+  const len2 = Math.hypot(v2.x, v2.y);
+  if (len1 === 0 || len2 === 0) return false;
+  const cross = Math.abs(v1.x * v2.y - v1.y * v2.x) / (len1 * len2);
+  const dot = v1.x * v2.x + v1.y * v2.y;
+  return cross < 1e-6 && dot < 0;
+}
+
+function sameMemberLoad(a: Project["loads"][number], b: Project["loads"][number]): boolean {
+  if (a.kind !== "member-udl" || b.kind !== "member-udl") return false;
+  return (
+    a.qy === b.qy &&
+    (a.q ?? undefined) === (b.q ?? undefined) &&
+    (a.angle ?? DEFAULT_LOAD_ANGLE_DEG) === (b.angle ?? DEFAULT_LOAD_ANGLE_DEG) &&
+    (a.distribution ?? "uniform") === (b.distribution ?? "uniform")
+  );
+}
+
+/**
+ * Remove a node. If exactly two collinear members with the same material and
+ * section meet at the node, they are merged into a single member instead of
+ * both being deleted. Supports and nodal loads at the removed node go away.
+ */
 export function removeNode(project: Project, nodeId: string): void {
-  const attached = incidentMembers(project, nodeId).map((m) => m.id);
-  for (const memberId of attached) removeMember(project, memberId);
+  const node = project.nodes.find((n) => n.id === nodeId);
+  const attached = incidentMembers(project, nodeId);
+  if (node && attached.length === 2) {
+    const [m1, m2] = attached as [Member, Member];
+    const otherId1 = m1.nodeI === nodeId ? m1.nodeJ : m1.nodeI;
+    const otherId2 = m2.nodeI === nodeId ? m2.nodeJ : m2.nodeI;
+    const n1 = project.nodes.find((n) => n.id === otherId1);
+    const n2 = project.nodes.find((n) => n.id === otherId2);
+    if (
+      n1 &&
+      n2 &&
+      n1.id !== n2.id &&
+      m1.materialId === m2.materialId &&
+      m1.sectionTypeId === m2.sectionTypeId &&
+      collinearThroughNode(node, n1, n2)
+    ) {
+      const newId = nextId("M", project.members.map((m) => m.id));
+      const loads1 = project.loads.filter(
+        (l): l is Extract<typeof l, { kind: "member-udl" }> =>
+          l.kind === "member-udl" && l.memberId === m1.id,
+      );
+      const loads2 = project.loads.filter(
+        (l): l is Extract<typeof l, { kind: "member-udl" }> =>
+          l.kind === "member-udl" && l.memberId === m2.id,
+      );
+      const preserved = [...loads1];
+      if (loads1.length === 0) preserved.push(...loads2);
+      else if (loads2.length === 1 && loads1.length === 1 && !sameMemberLoad(loads1[0]!, loads2[0]!)) {
+        preserved.push(...loads2);
+      }
+      project.members = project.members.filter((m) => m.id !== m1.id && m.id !== m2.id);
+      project.loads = project.loads.filter(
+        (l) => !(l.kind === "member-udl" && (l.memberId === m1.id || l.memberId === m2.id)),
+      );
+      project.members.push({
+        id: newId,
+        nodeI: n1.id,
+        nodeJ: n2.id,
+        materialId: m1.materialId,
+        sectionTypeId: m1.sectionTypeId,
+      });
+      for (const load of preserved) {
+        project.loads.push({ ...load, memberId: newId });
+      }
+      project.rigidGroups = project.rigidGroups
+        .filter((rg) => rg.nodeId !== nodeId)
+        .map((rg) => ({
+          ...rg,
+          groups: rg.groups.map((group) =>
+            Array.from(new Set(group.map((id) => (id === m1.id || id === m2.id ? newId : id)))),
+          ),
+        }));
+      project.supports = project.supports.filter((s) => s.nodeId !== nodeId);
+      project.loads = project.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
+      project.nodes = project.nodes.filter((n) => n.id !== nodeId);
+      return;
+    }
+  }
+  const attachedIds = attached.map((m) => m.id);
+  for (const memberId of attachedIds) removeMember(project, memberId);
   project.supports = project.supports.filter((s) => s.nodeId !== nodeId);
   project.loads = project.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
   project.rigidGroups = project.rigidGroups.filter((rg) => rg.nodeId !== nodeId);
@@ -309,6 +401,11 @@ export function detachFromRigidGroup(project: Project, nodeId: string, memberId:
   normalizeGroups(project, nodeId, updated);
 }
 
+/** Replace the rigid grouping at a node (used by the detailed config dialog). */
+export function setRigidGroups(project: Project, nodeId: string, groups: string[][]): void {
+  normalizeGroups(project, nodeId, groups);
+}
+
 /** Break a rigid group at a node: every incident member becomes its own group. */
 export function breakRigidGroup(project: Project, nodeId: string): void {
   const incident = incidentMembers(project, nodeId).map((m) => m.id);
@@ -320,6 +417,58 @@ export function breakRigidGroup(project: Project, nodeId: string): void {
   );
 }
 
+/**
+ * Add two member ends at a shared node to the same rigid group. If either end
+ * already belongs to a rigid group, that group is extended/merged.
+ */
+export function addPairToRigidGroup(project: Project, nodeId: string, a: string, b: string): void {
+  if (a === b) return;
+  const groups = resolvedGroups(project, nodeId);
+  const groupA = groups.find((group) => group.includes(a));
+  const groupB = groups.find((group) => group.includes(b));
+  if (groupA && groupA === groupB) return;
+  const merged = new Set<string>([...(groupA ?? [a]), ...(groupB ?? [b]), a, b]);
+  const remaining = groups
+    .filter((group) => group !== groupA && group !== groupB)
+    .map((group) => group.filter((id) => !merged.has(id)))
+    .filter((group) => group.length > 0);
+  remaining.push([...merged]);
+  normalizeGroups(project, nodeId, remaining);
+}
+
+/** Remove two member ends at a shared node from rigid groups (each becomes hinged). */
+export function removePairFromRigidGroup(project: Project, nodeId: string, a: string, b: string): void {
+  const groups = resolvedGroups(project, nodeId);
+  const updated = groups
+    .map((group) => group.filter((id) => id !== a && id !== b))
+    .filter((group) => group.length > 0);
+  updated.push([a]);
+  if (b !== a) updated.push([b]);
+  normalizeGroups(project, nodeId, updated);
+}
+
+/** Rotate the member's other end around `nodeId`, preserving its length. */
+export function setMemberAngleAtNode(
+  project: Project,
+  nodeId: string,
+  memberId: string,
+  angleDeg: number,
+): void {
+  if (!Number.isFinite(angleDeg)) return;
+  const node = project.nodes.find((n) => n.id === nodeId);
+  const member = project.members.find((m) => m.id === memberId);
+  if (!node || !member) return;
+  if (member.nodeI !== nodeId && member.nodeJ !== nodeId) return;
+  const otherId = member.nodeI === nodeId ? member.nodeJ : member.nodeI;
+  const other = project.nodes.find((n) => n.id === otherId);
+  if (!other) return;
+  const length = Math.hypot(other.x - node.x, other.y - node.y);
+  if (length === 0) return;
+  const rad = (angleDeg * Math.PI) / 180;
+  other.x = node.x + length * Math.cos(rad);
+  other.y = node.y + length * Math.sin(rad);
+}
+
 export function moveNode(project: Project, nodeId: string, x: number, y: number): void {
   const node = project.nodes.find((n) => n.id === nodeId);
   if (node) {
@@ -328,19 +477,70 @@ export function moveNode(project: Project, nodeId: string, x: number, y: number)
   }
 }
 
-/** Set or replace the uniform load on a member (qy in global Y, SI N/m). */
-export function setMemberUdl(project: Project, memberId: string, qy: number): void {
+export interface MemberLoadValues {
+  /** SI: N/m */
+  magnitude: number;
+  /** Degrees CCW from +X; default -90° (downward from top). */
+  angle: number;
+  distribution: MemberLoadDistribution;
+}
+
+/** Read the load model (magnitude / angle / distribution) for a member load. */
+export function memberLoadValues(load: Project["loads"][number]): MemberLoadValues | null {
+  if (load.kind !== "member-udl") return null;
+  if (load.q !== undefined) {
+    return {
+      magnitude: load.q,
+      angle: load.angle ?? DEFAULT_LOAD_ANGLE_DEG,
+      distribution: load.distribution ?? "uniform",
+    };
+  }
+  return {
+    magnitude: Math.abs(load.qy),
+    angle: load.qy >= 0 ? 90 : DEFAULT_LOAD_ANGLE_DEG,
+    distribution: "uniform",
+  };
+}
+
+/** Set or replace the load model on a member. */
+export function setMemberLoad(
+  project: Project,
+  memberId: string,
+  load: MemberLoadValues | null,
+): void {
   project.loads = project.loads.filter(
     (l) => !(l.kind === "member-udl" && l.memberId === memberId),
   );
-  if (qy !== 0) project.loads.push({ kind: "member-udl", memberId, qy });
+  if (!load || load.magnitude === 0) return;
+  const angle = load.angle;
+  const qy = load.magnitude * Math.sin((angle * Math.PI) / 180);
+  project.loads.push({
+    kind: "member-udl",
+    memberId,
+    qy,
+    q: load.magnitude,
+    angle,
+    distribution: load.distribution,
+  });
 }
 
-/** Embed all used built-in materials/families/section types into the project. */
+/** Set or replace a legacy uniform global-Y load on a member (SI N/m). */
+export function setMemberUdl(project: Project, memberId: string, qy: number): void {
+  if (qy === 0) {
+    setMemberLoad(project, memberId, null);
+    return;
+  }
+  setMemberLoad(project, memberId, {
+    magnitude: Math.abs(qy),
+    angle: qy < 0 ? DEFAULT_LOAD_ANGLE_DEG : 90,
+    distribution: "uniform",
+  });
+}
+
+/** Embed all used built-in materials and section types into the project. */
 export function embedUsedLibrary(project: Project): void {
   const materialIds = new Set(project.materials.map((m) => m.id));
   const sectionIds = new Set(project.sectionTypes.map((s) => s.id));
-  const familyIds = new Set(project.families.map((f) => f.id));
 
   for (const member of project.members) {
     if (!materialIds.has(member.materialId)) {
@@ -355,14 +555,6 @@ export function embedUsedLibrary(project: Project): void {
       if (section) {
         project.sectionTypes.push({ ...section, dimensions: { ...section.dimensions } });
         sectionIds.add(section.id);
-      }
-    }
-    const section = project.sectionTypes.find((s) => s.id === member.sectionTypeId);
-    if (section && !familyIds.has(section.familyId)) {
-      const family = BUILTIN_FAMILIES.find((f) => f.id === section.familyId);
-      if (family) {
-        project.families.push({ ...family });
-        familyIds.add(family.id);
       }
     }
   }

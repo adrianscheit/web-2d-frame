@@ -11,7 +11,6 @@
 export type NodeId = string;
 export type MemberId = string;
 export type MaterialId = string;
-export type FamilyId = string;
 export type SectionTypeId = string;
 
 export interface Node {
@@ -42,6 +41,11 @@ export interface RigidGroup {
 
 export type LoadKind = "nodal" | "member-udl" | "self-weight";
 
+export type MemberLoadDistribution = "uniform" | "linear" | "triangular";
+
+/** Default load direction: downward from the top (angle = -90° from +X). */
+export const DEFAULT_LOAD_ANGLE_DEG = -90;
+
 export interface NodalLoad {
   kind: "nodal";
   nodeId: NodeId;
@@ -56,8 +60,14 @@ export interface NodalLoad {
 export interface MemberUdl {
   kind: "member-udl";
   memberId: MemberId;
-  /** SI: N/m in global Y (MVP: uniform, vertical only) */
+  /** Legacy global-Y uniform component, SI: N/m (kept for backward compatibility). */
   qy: number;
+  /** Preferred load magnitude, SI: N/m. When present, `qy` is kept in sync. */
+  q?: number;
+  /** Direction angle in degrees CCW from +X; default -90° (downward from top). */
+  angle?: number;
+  /** Distribution along the member from node I to node J (default uniform). */
+  distribution?: MemberLoadDistribution;
 }
 
 export type Load = NodalLoad | MemberUdl;
@@ -78,16 +88,11 @@ export interface Material {
 
 export type SectionShape = "I" | "RHS" | "RECT";
 
-export interface SectionFamily {
-  id: FamilyId;
-  name: string;
-  shape: SectionShape;
-}
-
 export interface SectionType {
   id: SectionTypeId;
-  familyId: FamilyId;
   name: string;
+  /** Cross-section shape category used by the section library / editors. */
+  shape: SectionShape;
   /** Cross-sectional area, SI: m² */
   A: number;
   /** Second moment of area about z, SI: m⁴ */
@@ -131,7 +136,6 @@ export interface Project {
   rigidGroups: RigidGroup[];
   loads: Load[];
   materials: Material[];
-  families: SectionFamily[];
   sectionTypes: SectionType[];
   /** Optional embedded solver results (present in `*_solved_*.json` files). */
   results?: import("./results.ts").SolverResult;

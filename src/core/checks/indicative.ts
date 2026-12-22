@@ -7,7 +7,7 @@
 import type { Project } from "../model/types.ts";
 import type { SolverResult } from "../model/results.ts";
 import { mergeMaterials } from "../materials/library.ts";
-import { mergeSectionTypes } from "../families/library.ts";
+import { mergeSectionTypes } from "../sections/library.ts";
 
 export interface MemberCheck {
   memberId: string;

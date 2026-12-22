@@ -1,18 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import {
   addMemberBetween,
+  addPairToRigidGroup,
   addToRigidGroup,
   breakRigidGroup,
   createRigidGroup,
   embedUsedLibrary,
   ensureNodeAt,
   findMemberNear,
+  memberLoadValues,
   moveNode,
   nextId,
   removeMember,
   removeNode,
+  removePairFromRigidGroup,
   resolvedGroups,
+  setMemberAngleAtNode,
+  setMemberLoad,
   setMemberUdl,
+  setRigidGroups,
   splitMember,
 } from "../model/editing.ts";
 import {
@@ -145,6 +151,17 @@ describe("rigid groups", () => {
     expect(resolvedGroups(p, "n2")).toEqual([["m1", "m3"], ["m2"]]);
   });
 
+  test("setRigidGroups replaces the grouping at a node", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 3, 0);
+    addNode(p, "n3", 3, 3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    setRigidGroups(p, "n2", [["m1"], ["m2"]]);
+    expect(resolvedGroups(p, "n2")).toEqual([["m1"], ["m2"]]);
+  });
+
   test("breakRigidGroup makes every incident member independent", () => {
     const p = twoMemberNode();
     breakRigidGroup(p, "n2");
@@ -153,13 +170,12 @@ describe("rigid groups", () => {
 });
 
 describe("library embedding", () => {
-  test("embedUsedLibrary embeds used material, section and family", () => {
+  test("embedUsedLibrary embeds used material and section", () => {
     const p = simplySupportedBeam(4);
     expect(p.materials).toHaveLength(0);
     embedUsedLibrary(p);
     expect(p.materials.some((m) => m.id === "steel-S235")).toBe(true);
     expect(p.sectionTypes.some((s) => s.id === "HEA200")).toBe(true);
-    expect(p.families.some((f) => f.id === "family-HEA")).toBe(true);
   });
 
   test("embedUsedLibrary does not duplicate entries", () => {
@@ -176,7 +192,14 @@ describe("setMemberUdl", () => {
     setMemberUdl(p, "m1", -1000);
     setMemberUdl(p, "m1", -2000);
     expect(p.loads).toHaveLength(1);
-    expect(p.loads[0]).toEqual({ kind: "member-udl", memberId: "m1", qy: -2000 });
+    expect(p.loads[0]).toEqual({
+      kind: "member-udl",
+      memberId: "m1",
+      qy: -2000,
+      q: 2000,
+      angle: -90,
+      distribution: "uniform",
+    });
   });
 
   test("removes the UDL when qy is zero", () => {
@@ -184,5 +207,76 @@ describe("setMemberUdl", () => {
     setMemberUdl(p, "m1", -1000);
     setMemberUdl(p, "m1", 0);
     expect(p.loads).toHaveLength(0);
+  });
+
+  test("sets a member load model with angle and distribution", () => {
+    const p = simplySupportedBeam(4);
+    setMemberLoad(p, "m1", { magnitude: 10000, angle: -90, distribution: "triangular" });
+    expect(p.loads).toHaveLength(1);
+    expect(memberLoadValues(p.loads[0]!)).toEqual({
+      magnitude: 10000,
+      angle: -90,
+      distribution: "triangular",
+    });
+    expect(p.loads[0]).toMatchObject({ kind: "member-udl", qy: -10000, q: 10000, angle: -90 });
+  });
+});
+
+describe("rigid group drag pairs and editable angles", () => {
+  test("addPairToRigidGroup merges ends, removePairFromRigidGroup hinges them", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 3, 0);
+    addNode(p, "n3", 3, 3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    breakRigidGroup(p, "n2");
+    expect(resolvedGroups(p, "n2")).toEqual([["m1"], ["m2"]]);
+    addPairToRigidGroup(p, "n2", "m1", "m2");
+    expect(resolvedGroups(p, "n2")).toEqual([["m1", "m2"]]);
+    removePairFromRigidGroup(p, "n2", "m1", "m2");
+    expect(new Set(resolvedGroups(p, "n2").flat())).toEqual(new Set(["m1", "m2"]));
+    expect(resolvedGroups(p, "n2")).toHaveLength(2);
+  });
+
+  test("setMemberAngleAtNode rotates the other end around the node", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addMember(p, "m1", "n1", "n2");
+    setMemberAngleAtNode(p, "n1", "m1", 90);
+    const n2 = p.nodes.find((n) => n.id === "n2")!;
+    expect(n2.x).toBeCloseTo(0, 9);
+    expect(n2.y).toBeCloseTo(4, 9);
+  });
+});
+
+describe("removeNode merging collinear matching members", () => {
+  test("joins two collinear members with same material/section and removes support/load", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 2, 0);
+    addNode(p, "n3", 4, 0);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addSupport(p, "n2", "pin");
+    p.loads.push({ kind: "nodal", nodeId: "n2", fx: 1000, fy: 0, mz: 0 });
+    removeNode(p, "n2");
+    expect(p.nodes.some((n) => n.id === "n2")).toBe(false);
+    expect(p.supports).toHaveLength(0);
+    expect(p.loads.some((l) => l.kind === "nodal")).toBe(false);
+    expect(p.members).toHaveLength(1);
+    expect(new Set([p.members[0]!.nodeI, p.members[0]!.nodeJ])).toEqual(new Set(["n1", "n3"]));
+  });
+
+  test("does not merge when the members are not collinear", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 2, 0);
+    addNode(p, "n3", 2, 3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    removeNode(p, "n2");
+    expect(p.members).toHaveLength(0);
   });
 });

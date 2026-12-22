@@ -92,4 +92,24 @@ describe("schema", () => {
     p.results = { solverVersion: "0.2.0" } as never;
     expect(() => parseProject(p)).toThrow(ProjectValidationError);
   });
+
+  test("migrates schema v1 sections without the removed families concept", () => {
+    const parsed = parseProject({
+      schemaVersion: 1,
+      families: [{ id: "family-HEA", name: "HEA", shape: "I" }],
+      sectionTypes: [
+        {
+          id: "HEA200",
+          familyId: "family-HEA",
+          name: "HEA 200",
+          A: 5.38e-3,
+          Iz: 3.692e-5,
+          Wz: 3.886e-4,
+          dimensions: { h: 0.19 },
+        },
+      ],
+    });
+    expect((parsed as unknown as { families?: unknown }).families).toBeUndefined();
+    expect(parsed.sectionTypes[0]?.shape).toBe("I");
+  });
 });

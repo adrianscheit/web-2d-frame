@@ -1,5 +1,6 @@
 import "./styles.css";
 import type { Project, SupportKind } from "../core/model/types.ts";
+import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import { createEmptyProject, parseProjectJson, serializeProject } from "../core/schema/schema.ts";
 import { validateProject } from "../core/validator/validator.ts";
@@ -18,7 +19,7 @@ import {
   openSolverSettings,
 } from "./dialogs.ts";
 import { openNodalLoadDialog, openMemberLoadDialog } from "./load-dialogs.ts";
-import { openLibraryDialog } from "./library-dialog.ts";
+import { openMaterialsDialog, openSectionsDialog } from "./library-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
 import { downloadText, pickTextFile, projectFilename, solvedFilename } from "./io.ts";
 import { el } from "./dom.ts";
@@ -161,9 +162,9 @@ function refreshRibbon(): void {
     activeTab,
     tool: editor.tool,
     snapEnabled: editor.snapEnabled,
-    showGrid: editor.showGrid,
-    showLabels: editor.showLabels,
-    showLoads: editor.showLoads,
+    defaultMaterialId: materialId,
+    defaultSectionTypeId: sectionTypeId,
+    defaultSupportKind: supportKind,
     diagramMode: editor.diagramMode,
     showDeformed: editor.showDeformed,
     showReactions: editor.showReactions,
@@ -300,10 +301,25 @@ async function editNodalLoad(nodeId: string): Promise<void> {
 
 async function editMemberLoad(memberId: string): Promise<void> {
   const existing = project.loads.find((l) => l.kind === "member-udl" && l.memberId === memberId);
-  const current = existing && existing.kind === "member-udl" ? existing.qy : 0;
-  const qy = await openMemberLoadDialog(modalHost, project, memberId, current);
-  if (qy === null) return;
-  await mutateProject((p) => editing.setMemberUdl(p, memberId, qy));
+  const current =
+    (existing && editing.memberLoadValues(existing)) ?? {
+      magnitude: 0,
+      angle: DEFAULT_LOAD_ANGLE_DEG,
+      distribution: "uniform" as const,
+    };
+  const input = await openMemberLoadDialog(modalHost, project, memberId, {
+    magnitude: current.magnitude,
+    angleDeg: current.angle,
+    distribution: current.distribution,
+  });
+  if (!input) return;
+  await mutateProject((p) =>
+    editing.setMemberLoad(p, memberId, {
+      magnitude: input.magnitude,
+      angle: input.angleDeg,
+      distribution: input.distribution,
+    }),
+  );
 }
 
 function setSupportAt(nodeId: string, kind: SupportKind): void {
@@ -380,13 +396,6 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
         { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
         { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
         { label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) },
-        {
-          label: "✋ Move support",
-          onSelect: () => {
-            editor.setTool("move");
-            refreshRibbon();
-          },
-        },
         { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
       );
     } else if (target.nodeId) {
@@ -401,14 +410,7 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
         items.push({ label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) });
       }
       items.push(
-        { label: "⬇️ Add nodal load…", onSelect: () => void editNodalLoad(nodeId) },
-        {
-          label: "✋ Move node",
-          onSelect: () => {
-            editor.setTool("move");
-            refreshRibbon();
-          },
-        },
+        { label: "⬇️ Add/edit nodal load…", onSelect: () => void editNodalLoad(nodeId) },
         {
           label: "📏 Draw member from here",
           onSelect: () => {
@@ -421,7 +423,7 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
     } else if (target.memberId) {
       const memberId = target.memberId;
       items.push(
-        { label: "📉 Add uniform load…", onSelect: () => void editMemberLoad(memberId) },
+        { label: "📉 Add/edit member load…", onSelect: () => void editMemberLoad(memberId) },
         { label: "✂️ Split member here", onSelect: () => splitMemberAt(memberId, target.world) },
         { label: "🗑️ Delete member", onSelect: () => deleteMember(memberId) },
       );
@@ -433,7 +435,7 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
           items.push({ label: "⬇️ Edit nodal load…", onSelect: () => void editNodalLoad(load.nodeId) });
         } else {
           items.push({
-            label: "📉 Edit uniform load…",
+            label: "📉 Edit member load…",
             onSelect: () => void editMemberLoad(load.memberId),
           });
         }
@@ -480,12 +482,17 @@ const editorHost: EditorHost = {
   commitNodeMove: (nodeId, original) => {
     void commitNodeMove(nodeId, original);
   },
-  onSelectionChanged: (nodeId, memberId, loadIndex) => {
-    if (loadIndex !== null) setStatus(`Selected load #${loadIndex + 1}`);
-    else if (memberId) setStatus(`Selected member ${memberId}`);
-    else if (nodeId) setStatus(`Selected node ${nodeId}`);
+  onSelectionChanged: (nodeId, memberId, loadIndex, supportNodeId, rigidGroup) => {
+    if (rigidGroup) setStatus("Selected rigid group");
+    else if (supportNodeId) setStatus("Selected support");
+    else if (loadIndex !== null) setStatus(`Selected load #${loadIndex + 1}`);
+    else if (memberId) setStatus("Selected member");
+    else if (nodeId) setStatus("Selected node");
     else setStatus("");
     refreshProperties();
+  },
+  onToolChanged: () => {
+    refreshRibbon();
   },
   onStatus: (text) => setStatus(text),
   openNodalLoadDialog: (nodeId) => {
@@ -513,20 +520,24 @@ const propertiesContext: PropertiesContext = {
   get selectedLoadIndex() {
     return editor.selectedLoadIndex;
   },
+  get selectedSupportNodeId() {
+    return editor.selectedSupportNodeId;
+  },
+  get selectedRigidGroup() {
+    return editor.selectedRigidGroup;
+  },
   get defaults() {
-    return { materialId, sectionTypeId, supportKind };
+    return { materialId, sectionTypeId };
   },
   onDefaultMaterial: (id) => {
     materialId = id;
     refreshProperties();
+    refreshRibbon();
   },
   onDefaultSection: (id) => {
     sectionTypeId = id;
     refreshProperties();
-  },
-  onDefaultSupport: (kind) => {
-    supportKind = kind;
-    refreshProperties();
+    refreshRibbon();
   },
   onMemberMaterial: (memberId, id) => {
     void mutateProject((p) => {
@@ -540,13 +551,13 @@ const propertiesContext: PropertiesContext = {
       if (member) member.sectionTypeId = id;
     });
   },
-  onMemberUdl: (memberId, qy) => {
-    void mutateProject((p) => editing.setMemberUdl(p, memberId, qy));
+  onMemberLoad: (memberId, values) => {
+    void mutateProject((p) => editing.setMemberLoad(p, memberId, values));
   },
   onNodeMove: (nodeId, x, y) => {
     void mutateProject((p) => editing.moveNode(p, nodeId, x, y));
   },
-  onNodeSupport: (nodeId, kind) => {
+  onSupportKind: (nodeId, kind) => {
     void mutateProject((p) => {
       p.supports = p.supports.filter((s) => s.nodeId !== nodeId);
       if (kind) p.supports.push({ nodeId, kind });
@@ -584,10 +595,19 @@ const propertiesContext: PropertiesContext = {
       }
     });
   },
-  onUpdateMemberLoad: (index, qy) => {
+  onUpdateMemberLoad: (index, values) => {
     void mutateProject((p) => {
       const load = p.loads[index];
-      if (load && load.kind === "member-udl") load.qy = qy;
+      if (!load || load.kind !== "member-udl") return;
+      if (!values || values.magnitude === 0) {
+        p.loads.splice(index, 1);
+        return;
+      }
+      const rad = (values.angle * Math.PI) / 180;
+      load.q = values.magnitude;
+      load.angle = values.angle;
+      load.distribution = values.distribution;
+      load.qy = values.magnitude * Math.sin(rad);
     });
   },
   onSplitMember: (memberId) => {
@@ -599,6 +619,15 @@ const propertiesContext: PropertiesContext = {
       if (!a || !b) return;
       editing.splitMember(p, memberId, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
     });
+  },
+  onMemberAngleAtNode: (nodeId, memberId, angleDeg) => {
+    void mutateProject((p) => editing.setMemberAngleAtNode(p, nodeId, memberId, angleDeg));
+  },
+  onAddToRigidGroup: (nodeId, groupIndex, memberId) => {
+    void mutateProject((p) => editing.addToRigidGroup(p, nodeId, groupIndex, memberId));
+  },
+  onRemoveFromRigidGroup: (nodeId, memberId) => {
+    void mutateProject((p) => editing.detachFromRigidGroup(p, nodeId, memberId));
   },
 };
 
@@ -699,9 +728,19 @@ async function solverSettings(): Promise<void> {
   refresh();
 }
 
-async function library(): Promise<void> {
+async function materialsLibrary(): Promise<void> {
   const before = structuredClone(project);
-  const changed = await openLibraryDialog(modalHost, project);
+  const changed = await openMaterialsDialog(modalHost, project);
+  if (changed) {
+    history.push(before);
+    markDirty();
+    refresh();
+  }
+}
+
+async function sectionsLibrary(): Promise<void> {
+  const before = structuredClone(project);
+  const changed = await openSectionsDialog(modalHost, project);
   if (changed) {
     history.push(before);
     markDirty();
@@ -768,11 +807,11 @@ async function showChecks(): Promise<void> {
   }
   const checks = computeIndicativeChecks(project, project.results);
   const headers = ["Member", "Axial σ", "Bending σ", "Utilization", "Max δ", "Limit L/250", "Deflection"];
-  const rows = checks.members.map((c) =>
+  const rows = checks.members.map((c, index) =>
     el(
       "tr",
       {},
-      el("td", { text: c.memberId }),
+      el("td", { text: `Member ${index + 1}` }),
       el("td", { text: formatStress(c.axialStress, project.options.stressUnit) }),
       el("td", { text: formatStress(c.bendingStress, project.options.stressUnit) }),
       el("td", { text: `${(c.utilization * 100).toFixed(1)}%`, class: c.stressOk ? "ok" : "bad" }),
@@ -817,28 +856,41 @@ const ribbonCallbacks: RibbonCallbacks = {
   onSave: () => saveProject(),
   onProjectOptions: () => void projectOptions(),
   onToolChange: (tool) => {
+    if (tool === "member-load" && editor.selectedMemberId) {
+      const memberId = editor.selectedMemberId;
+      editor.setTool("select");
+      void editMemberLoad(memberId);
+      return;
+    }
+    if (tool === "nodal-load" && editor.selectedNodeId) {
+      const nodeId = editor.selectedNodeId;
+      editor.setTool("select");
+      void editNodalLoad(nodeId);
+      return;
+    }
     editor.setTool(tool);
     refreshRibbon();
   },
-  onLibrary: () => void library(),
+  onMaterials: () => void materialsLibrary(),
+  onSections: () => void sectionsLibrary(),
   onToggleSnap: () => {
     editor.snapEnabled = !editor.snapEnabled;
     refreshRibbon();
   },
-  onToggleGrid: () => {
-    editor.showGrid = !editor.showGrid;
-    editor.requestRender();
+  onDefaultMaterialChange: (id) => {
+    materialId = id;
     refreshRibbon();
+    refreshProperties();
   },
-  onToggleLabels: () => {
-    editor.showLabels = !editor.showLabels;
-    editor.requestRender();
+  onDefaultSectionChange: (id) => {
+    sectionTypeId = id;
     refreshRibbon();
+    refreshProperties();
   },
-  onToggleLoads: () => {
-    editor.showLoads = !editor.showLoads;
-    editor.requestRender();
+  onDefaultSupportChange: (kind) => {
+    supportKind = kind;
     refreshRibbon();
+    refreshProperties();
   },
   onDelete: () => editor.deleteSelection(),
   onUndo: () => undo(),

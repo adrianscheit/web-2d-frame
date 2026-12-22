@@ -2,14 +2,57 @@
  * Pure scene builder: converts the domain model + UI state into renderable
  * primitives (world coordinates). Testable without WebGL.
  */
-import type { Project } from "../core/model/types.ts";
+import type { Load, Member, Project } from "../core/model/types.ts";
+import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
+import { mergeMaterials } from "../core/materials/library.ts";
+import { mergeSectionTypes } from "../core/sections/library.ts";
 import type { ValidationReport } from "../core/validator/validator.ts";
 import type { Camera } from "./camera.ts";
 import { COLORS, type Color, type Primitive, type TextPrimitive, type Vec2 } from "./primitives.ts";
 import { angleOf, arrowPrimitives, rigidGroupArcs, supportPrimitives } from "./geometry.ts";
 import { buildGrid } from "./grid.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
+
+export function memberLabelText(
+  project: Project,
+  member: Member,
+  materials: Map<string, { name: string }>,
+  sections: Map<string, { name: string }>,
+): string {
+  const material = materials.get(member.materialId)?.name ?? "Unknown material";
+  const section = sections.get(member.sectionTypeId)?.name ?? "Unknown section";
+  return `${material} · ${section}`;
+}
+
+export function memberLabelPosition(a: Vec2, b: Vec2, camera: Camera): Vec2 {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 12 / camera.scale };
+}
+
+export function memberLoadParams(load: Extract<Load, { kind: "member-udl" }>): {
+  magnitude: number;
+  angleDeg: number;
+  distribution: "uniform" | "linear" | "triangular";
+} {
+  if (load.q !== undefined) {
+    return {
+      magnitude: load.q,
+      angleDeg: load.angle ?? DEFAULT_LOAD_ANGLE_DEG,
+      distribution: load.distribution ?? "uniform",
+    };
+  }
+  return {
+    magnitude: Math.abs(load.qy),
+    angleDeg: load.qy >= 0 ? 90 : DEFAULT_LOAD_ANGLE_DEG,
+    distribution: "uniform",
+  };
+}
+
+function loadDistributionFactor(distribution: "uniform" | "linear" | "triangular", t: number): number {
+  if (distribution === "linear") return 1 - t;
+  if (distribution === "triangular") return t;
+  return 1;
+}
 
 export type DiagramMode = "none" | "axial" | "shear" | "moment";
 
@@ -28,6 +71,8 @@ export interface SceneInput {
   selectedNodeId: string | null;
   selectedMemberId: string | null;
   selectedLoadIndex: number | null;
+  selectedSupportNodeId?: string | null;
+  selectedRigidGroup?: { nodeId: string; groupIndex: number } | null;
   hoveredNodeId: string | null;
   hoveredMemberId: string | null;
   hoveredLoadIndex: number | null;
@@ -61,6 +106,8 @@ export function buildScene(input: SceneInput): Primitive[] {
   const primitives: Primitive[] = [];
   const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
   const memberById = new Map(project.members.map((m) => [m.id, m]));
+  const materialById = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
+  const sectionById = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
 
   if (input.showGrid) primitives.push(...buildGrid(camera));
 
@@ -103,6 +150,28 @@ export function buildScene(input: SceneInput): Primitive[] {
       width = 4;
     }
     primitives.push({ kind: "line", a, b, color, width });
+    if (input.showLabels) {
+      const labelPos = memberLabelPosition(a, b, camera);
+      primitives.push(
+        text(
+          labelPos,
+          memberLabelText(project, member, materialById, sectionById),
+          "#475569",
+          { size: 10, align: "center", baseline: "middle" },
+        ),
+      );
+      if (errorMembers.has(member.id) || warningMembers.has(member.id)) {
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        primitives.push(
+          text(
+            { x: mid.x, y: mid.y + px(camera, 12) },
+            errorMembers.has(member.id) ? "✕" : "⚠",
+            errorMembers.has(member.id) ? "#b91c1c" : "#b45309",
+            { size: 13, bold: true },
+          ),
+        );
+      }
+    }
   }
 
   // --- deformed shape ------------------------------------------------------
@@ -136,7 +205,9 @@ export function buildScene(input: SceneInput): Primitive[] {
   for (const support of project.supports) {
     const node = nodeById.get(support.nodeId);
     if (!node) continue;
-    primitives.push(...supportPrimitives(node, support.kind, supportSize, COLORS.support));
+    const supportColor =
+      input.selectedSupportNodeId === support.nodeId ? COLORS.memberSelected : COLORS.support;
+    primitives.push(...supportPrimitives(node, support.kind, supportSize, supportColor));
   }
 
   // --- loads ---------------------------------------------------------------
@@ -158,9 +229,18 @@ export function buildScene(input: SceneInput): Primitive[] {
     if (input.selectedNodeId === node.id) color = COLORS.nodeSelected;
     primitives.push({ kind: "circle", center: node, radius: nodeRadius, color, width: 1, fill: true });
     if (input.showLabels) {
+      // Never expose technical node ids: show a status/validation indicator instead.
+      const indicator =
+        errorNodes.has(node.id) ? "✕" : warningNodes.has(node.id) ? "⚠" : "✓";
+      const indicatorColor = errorNodes.has(node.id)
+        ? "#b91c1c"
+        : warningNodes.has(node.id)
+          ? "#b45309"
+          : "#16a34a";
       primitives.push(
-        text({ x: node.x + px(camera, 8), y: node.y + px(camera, 10) }, node.id, "#334155", {
+        text({ x: node.x + px(camera, 8), y: node.y + px(camera, 6) }, indicator, indicatorColor, {
           size: 11,
+          bold: errorNodes.has(node.id) || warningNodes.has(node.id),
           align: "left",
           baseline: "bottom",
         }),
@@ -281,12 +361,16 @@ function buildLoads(
       if (mag > 0) {
         const dirx = load.fx / mag;
         const diry = load.fy / mag;
+        const angleDeg = (Math.atan2(load.fy, load.fx) * 180) / Math.PI;
         const from = { x: node.x - dirx * arrowLen, y: node.y - diry * arrowLen };
         primitives.push(...arrowPrimitives(from, node, color, selected ? 3 : 2, head));
         primitives.push(
-          text({ x: from.x, y: from.y + px(camera, 12) }, `${(mag / 1000).toFixed(2)} kN`, labelColor, {
-            size: 11,
-          }),
+          text(
+            { x: from.x, y: from.y + px(camera, 12) },
+            `${(mag / 1000).toFixed(2)} kN ∠${angleDeg.toFixed(0)}°`,
+            labelColor,
+            { size: 11 },
+          ),
         );
       }
       if (load.mz !== 0) {
@@ -304,33 +388,48 @@ function buildLoads(
       if (!member) continue;
       const a = nodeById.get(member.nodeI);
       const b = nodeById.get(member.nodeJ);
-      if (!a || !b || load.qy === 0) continue;
-      const dir = load.qy > 0 ? 1 : -1;
+      if (!a || !b) continue;
+      const { magnitude, angleDeg, distribution } = memberLoadParams(load);
+      if (magnitude === 0) continue;
+      const rad = (angleDeg * Math.PI) / 180;
+      const dir = { x: Math.cos(rad), y: Math.sin(rad) };
       const offset = px(camera, 24);
-      const offsetVec = { x: 0, y: -dir * offset };
-      const rectangle = [
-        a,
-        b,
-        { x: b.x + offsetVec.x, y: b.y + offsetVec.y },
-        { x: a.x + offsetVec.x, y: a.y + offsetVec.y },
-      ];
+      const samples = 10;
+      const base: Vec2[] = [];
+      const tail: Vec2[] = [];
+      for (let i = 0; i <= samples; i++) {
+        const t = i / samples;
+        const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        const factor = loadDistributionFactor(distribution, t);
+        base.push(p);
+        tail.push({ x: p.x - dir.x * offset * factor, y: p.y - dir.y * offset * factor });
+      }
+      const polygon = [...base, ...tail.slice().reverse()];
       const fill: Color = [color[0], color[1], color[2], selected ? 0.22 : 0.12];
       const outline: Color = [color[0], color[1], color[2], 0.55];
-      primitives.push({ kind: "polygon", points: rectangle, color: fill });
-      primitives.push({ kind: "polyline", points: rectangle, closed: true, color: outline, width: 1 });
-      const count = 5;
-      for (let i = 0; i < count; i++) {
-        const t = (i + 0.5) / count;
-        const x = a.x + (b.x - a.x) * t;
-        const y = a.y + (b.y - a.y) * t;
-        const from = { x, y: y - dir * offset };
-        primitives.push(...arrowPrimitives(from, { x, y }, color, selected ? 2 : 1.5, px(camera, 7)));
+      primitives.push({ kind: "polygon", points: polygon, color: fill });
+      primitives.push({ kind: "polyline", points: polygon, closed: true, color: outline, width: 1 });
+      const arrowCount = 5;
+      for (let i = 0; i < arrowCount; i++) {
+        const t = (i + 0.5) / arrowCount;
+        const factor = loadDistributionFactor(distribution, t);
+        if (factor <= 1e-6) continue;
+        const basePt = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        const from = {
+          x: basePt.x - dir.x * offset * factor,
+          y: basePt.y - dir.y * offset * factor,
+        };
+        primitives.push(...arrowPrimitives(from, basePt, color, selected ? 2 : 1.5, px(camera, 7)));
       }
-      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - dir * offset };
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       primitives.push(
-        text({ x: mid.x, y: mid.y - dir * px(camera, 10) }, `${(Math.abs(load.qy) / 1000).toFixed(2)} kN/m`, labelColor, {
-          size: 11,
-        }),
+        text(
+          { x: mid.x - dir.x * offset * 1.4, y: mid.y - dir.y * offset * 1.4 },
+          `${(magnitude / 1000).toFixed(2)} kN/m ∠${angleDeg.toFixed(0)}°` +
+            (distribution !== "uniform" ? ` (${distribution})` : ""),
+          labelColor,
+          { size: 11 },
+        ),
       );
     }
   }
@@ -395,7 +494,9 @@ function buildRigidArcs(
         angles.push(angleOf(node, other));
       }
       const hovered = input.hoveredRigidArc?.nodeId === nodeId && input.hoveredRigidArc.groupIndex === gi;
-      const color = hovered ? COLORS.rigidArcHover : COLORS.rigidArc;
+      const selected =
+        input.selectedRigidGroup?.nodeId === nodeId && input.selectedRigidGroup.groupIndex === gi;
+      const color = selected ? COLORS.memberSelected : hovered ? COLORS.rigidArcHover : COLORS.rigidArc;
       for (const arc of rigidGroupArcs(angles)) {
         primitives.push({
           kind: "arc",
@@ -404,7 +505,7 @@ function buildRigidArcs(
           startAngle: arc.startAngle,
           endAngle: arc.endAngle,
           color,
-          width: hovered ? 3 : 2,
+          width: selected ? 4 : hovered ? 3 : 2,
         });
       }
     }

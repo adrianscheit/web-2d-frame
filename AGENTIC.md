@@ -19,9 +19,9 @@ This file defines working rules for AI agents (and human contributors) developin
 ```text
 src/
 ├── core/          # Pure TypeScript (zero UI or WebGL dependencies)
-│   ├── model/     # Domain types: Node, Member, Support, Load, Family, Material, RigidGroup
+│   ├── model/     # Domain types: Node, Member, Support, Load, Material, SectionType, RigidGroup
 │   ├── schema/    # JSON validation and migration (schemaVersion)
-│   ├── families/  # "families" style library and section types
+│   ├── sections/  # Built-in section types (shape, A, Iz, Wz)
 │   ├── materials/ # Basic materials (e.g., S235, S355, C25/30)
 │   └── validator/ # Live model validator (dangling members, unsupported islands, etc.)
 ├── solver/        # Direct Stiffness Method for 2D frames (clean, unit-tested classes)
@@ -49,22 +49,21 @@ src/
     * **Dragging** a member onto another member at the same node creates a new rigid group.
     * **Dragging** a member onto an existing arc adds that member to that rigid group.
 
-## 5. Data Model (Families)
+## 5. Data Model (Materials & Sections)
 
 * **Material** (`id`, `name`, `standard`, `E`, `fy` or `fck`, `density`)
-* **SectionFamily** (`id`, `name`, `shape`: `'I' | 'RHS' | 'RECT' | ...`)
-* **SectionType** (`id`, `familyId`, `name`, `A`, `Iz`, `Wz`, `dimensions`)
-* Built-in library is included, **and** every used or user-defined material/family is embedded in the project JSON so libraries can be imported from other project files.
+* **SectionType** (`id`, `name`, `shape`: `'I' | 'RHS' | 'RECT'`, `A`, `Iz`, `Wz`, `dimensions`)
+* Built-in libraries are included, and every used or user-defined material/section is embedded in the project JSON so libraries can be imported from other project files. There is no "family" grouping concept.
 
 ## 6. UI / UX Guidelines
 
 * **Simplified Ribbon menu** (MS Word/Outlook style):
-  * **File:** New, Load, Save, **Project Options** (modal dialog for user-facing settings such as display units: `m`, `mm`, `in`, etc.).
-  * **Draw / Structure:** Supports (nodal only), Members (family selector), Family configuration dialog, Nodes/hinges/rigid groups, Material & Family Library dialog, Loads (including self-weight).
+  * **File:** New, Load, Save, **Project Options** (display units), separate **Materials** and **Sections** library dialogs.
+  * **Draw / Edit:** Select/Pan (nodes draggable by default), Members, Properties (Material + Section defaults), Support, Loads (nodal and member loads with angle/distribution), Rigid Groups (drag add/remove), history, view. Grid/labels/loads are always shown; Esc returns to Select.
   * **Solver:** Run solver, **Solver Settings** (modal dialog for simulation parameters such as gravity constant $g$ for self-weight), and progress modal.
   * **Results:** Deformed shape, reactions, $N/T/M$ diagrams, indicative checks.
 * **Mode separation:** When viewing **Results** (under the Solver/Results tab), members, nodes, and loads **cannot** be edited.
-* **Standard modal dialogs:** Dimmed backdrop; closed via `X` button or clicking the backdrop. Used for Family Editor, Material Library, Project Options, Solver Settings, and Solver Progress.
+* **Standard modal dialogs:** Dimmed backdrop; closed via `X` button or clicking the backdrop. Used for Material Library, Section Library, Load dialogs, Project Options, Solver Settings, and Solver Progress.
 * **Adaptive grid & live dimensions:** Grid spacing scales with zoom (`0.1 m → 0.5 m → 1 m → 5 m`) with a separate `Snap` toggle. Show live length $L$, angle, and distance to the nearest node/support while drawing.
 * **Live validator:** Surface errors directly in the editor (e.g., dangling member ends, missing supports, mechanisms).
 * **Results lifecycle:**

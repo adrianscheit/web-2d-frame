@@ -29,8 +29,13 @@ export type Tool =
   | "support"
   | "nodal-load"
   | "member-load"
-  | "move"
-  | "rigid";
+  | "rigid-add"
+  | "rigid-remove";
+
+export interface RigidGroupSelection {
+  nodeId: string;
+  groupIndex: number;
+}
 
 export interface ContextTarget {
   world: { x: number; y: number };
@@ -46,7 +51,14 @@ export interface EditorHost {
   getResults(): SolverResult | null;
   mutate(fn: (project: Project) => void): void;
   commitNodeMove(nodeId: string, original: { x: number; y: number }): void;
-  onSelectionChanged(nodeId: string | null, memberId: string | null, loadIndex: number | null): void;
+  onSelectionChanged(
+    nodeId: string | null,
+    memberId: string | null,
+    loadIndex: number | null,
+    supportNodeId?: string | null,
+    rigidGroup?: RigidGroupSelection | null,
+  ): void;
+  onToolChanged(tool: Tool): void;
   onStatus(text: string): void;
   openNodalLoadDialog(nodeId: string): void;
   openMemberLoadDialog(memberId: string): void;
@@ -62,9 +74,6 @@ export class Editor {
   readonly camera = new Camera();
   tool: Tool = "select";
   snapEnabled = true;
-  showGrid = true;
-  showLabels = true;
-  showLoads = true;
   diagramMode: DiagramMode = "none";
   showDeformed = true;
   showReactions = true;
@@ -74,6 +83,8 @@ export class Editor {
   selectedNodeId: string | null = null;
   selectedMemberId: string | null = null;
   selectedLoadIndex: number | null = null;
+  selectedSupportNodeId: string | null = null;
+  selectedRigidGroup: RigidGroupSelection | null = null;
   hoveredNodeId: string | null = null;
   hoveredMemberId: string | null = null;
   hoveredLoadIndex: number | null = null;
@@ -85,13 +96,23 @@ export class Editor {
   private raf = 0;
   private panState: { x: number; y: number } | null = null;
   private drawStart: editing.Point | null = null;
-  private dragNode: { nodeId: string; original: { x: number; y: number }; moved: boolean } | null = null;
-  private dragSupport: { nodeId: string; kind: SupportKind; original: { x: number; y: number } } | null = null;
-  private rigidDrag: {
+  private dragNode: {
     nodeId: string;
+    original: { x: number; y: number };
+    moved: boolean;
+    startScreen: { x: number; y: number };
+  } | null = null;
+  private dragSupport: {
+    nodeId: string;
+    kind: SupportKind;
+    original: { x: number; y: number };
+    moved: boolean;
+    startScreen: { x: number; y: number };
+  } | null = null;
+  private rigidDrag: {
     memberId: string;
+    mode: "rigid-add" | "rigid-remove";
     targetMemberId: string | null;
-    targetArc: RigidArcHit | null;
   } | null = null;
   private spaceDown = false;
   private readonly resizeObserver: ResizeObserver;
@@ -144,10 +165,13 @@ export class Editor {
     const scene = buildScene({
       project,
       camera: this.camera,
-      showGrid: this.showGrid,
+      // Grid, labels and loads are always displayed in the editor.
+      showGrid: true,
       selectedNodeId: this.selectedNodeId,
       selectedMemberId: this.selectedMemberId,
       selectedLoadIndex: this.selectedLoadIndex,
+      selectedSupportNodeId: this.selectedSupportNodeId,
+      selectedRigidGroup: this.selectedRigidGroup,
       hoveredNodeId: this.hoveredNodeId,
       hoveredMemberId: this.hoveredMemberId,
       hoveredLoadIndex: this.hoveredLoadIndex,
@@ -159,8 +183,8 @@ export class Editor {
       showDeformed: this.showDeformed,
       showReactions: this.showReactions,
       deformationScale: this.deformationScale,
-      showLabels: this.showLabels,
-      showLoads: this.showLoads,
+      showLabels: true,
+      showLoads: true,
     });
     const texts = scene.filter((p): p is TextPrimitive => p.kind === "text");
     this.gl.render(scene, this.camera, BACKGROUND);
@@ -207,6 +231,41 @@ export class Editor {
       const node = hitNode(project, world, this.camera, 12);
       if (node) {
         this.setSelection(node.id, null, null);
+        if (!this.readOnly) {
+          this.dragNode = {
+            nodeId: node.id,
+            original: { x: node.x, y: node.y },
+            moved: false,
+            startScreen: this.screenPoint(event),
+          };
+          this.canvas.setPointerCapture(event.pointerId);
+        }
+        return;
+      }
+      const support = hitSupport(project, world, this.camera, 16);
+      if (support) {
+        this.setSelection(null, null, null, support.nodeId, null);
+        if (!this.readOnly) {
+          const supportNode = project.nodes.find((n) => n.id === support.nodeId);
+          if (supportNode) {
+            this.dragSupport = {
+              nodeId: support.nodeId,
+              kind: support.kind,
+              original: { x: supportNode.x, y: supportNode.y },
+              moved: false,
+              startScreen: this.screenPoint(event),
+            };
+            this.canvas.setPointerCapture(event.pointerId);
+          }
+        }
+        return;
+      }
+      const arc = hitRigidArc(project, world, this.camera, 6);
+      if (arc) {
+        this.setSelection(null, null, null, null, {
+          nodeId: arc.nodeId,
+          groupIndex: arc.groupIndex,
+        });
         return;
       }
       const member = hitMember(project, world, this.camera, 8);
@@ -219,40 +278,12 @@ export class Editor {
         this.setSelection(null, null, load.index);
         return;
       }
-      const arc = hitRigidArc(project, world, this.camera, 6);
-      if (arc) {
-        this.setSelection(arc.nodeId, null, null);
-        return;
-      }
       this.setSelection(null, null, null);
       return;
     }
 
     if (this.readOnly) {
       this.host.onStatus("Results view is read-only — switch to Draw to edit.");
-      return;
-    }
-
-    if (this.tool === "move") {
-      const support = hitSupport(project, world, this.camera, 16);
-      if (support) {
-        const node = project.nodes.find((n) => n.id === support.nodeId);
-        if (node) {
-          this.dragSupport = {
-            nodeId: support.nodeId,
-            kind: support.kind,
-            original: { x: node.x, y: node.y },
-          };
-          this.canvas.setPointerCapture(event.pointerId);
-          this.host.onStatus("Dragging support — drop on a node or member to move it");
-        }
-        return;
-      }
-      const node = hitNode(project, world, this.camera, 12);
-      if (node) {
-        this.dragNode = { nodeId: node.id, original: { x: node.x, y: node.y }, moved: false };
-        this.canvas.setPointerCapture(event.pointerId);
-      }
       return;
     }
 
@@ -286,37 +317,26 @@ export class Editor {
     if (this.tool === "member-load") {
       const member = hitMember(project, world, this.camera, 10);
       if (member) this.host.openMemberLoadDialog(member.member.id);
-      else this.host.onStatus("Click a member to add a uniform load.");
+      else this.host.onStatus("Click a member to add or edit its load model.");
       return;
     }
 
-    if (this.tool === "rigid") {
-      const node = hitNode(project, world, this.camera, 16);
-      if (!node) {
-        this.host.onStatus("Drag a member end onto another member or arc at the same node.");
+    if (this.tool === "rigid-add" || this.tool === "rigid-remove") {
+      const member = hitMember(project, world, this.camera, 10);
+      if (!member) {
+        this.host.onStatus("Click and drag a member onto another member with a common vertex.");
         return;
       }
-      const incident = editing.incidentMembers(project, node.id);
-      if (incident.length < 2) {
-        this.host.onStatus("This node has fewer than two members.");
-        return;
-      }
-      let bestMember = incident[0]!;
-      let bestDist = Infinity;
-      for (const m of incident) {
-        const a = project.nodes.find((n) => n.id === m.nodeI);
-        const b = project.nodes.find((n) => n.id === m.nodeJ);
-        if (!a || !b) continue;
-        const d = editing.projectPointOnSegment(world, a, b).distance;
-        if (d < bestDist) {
-          bestDist = d;
-          bestMember = m;
-        }
-      }
-      this.rigidDrag = { nodeId: node.id, memberId: bestMember.id, targetMemberId: null, targetArc: null };
+      this.rigidDrag = {
+        memberId: member.member.id,
+        mode: this.tool,
+        targetMemberId: null,
+      };
       this.canvas.setPointerCapture(event.pointerId);
       this.host.onStatus(
-        `Dragging ${bestMember.id} — drop on a member/arc at ${node.id} to group, or on empty space to detach`,
+        this.tool === "rigid-add"
+          ? "Dragging member — drop it onto another member sharing a vertex to connect them rigidly."
+          : "Dragging member — drop it onto another member sharing a vertex to disconnect them (hinge).",
       );
     }
   };
@@ -335,6 +355,16 @@ export class Editor {
     const project = this.host.getProject();
 
     if (this.dragSupport) {
+      if (!this.dragSupport.moved) {
+        const screen = this.screenPoint(event);
+        const movedPx = Math.hypot(
+          screen.x - this.dragSupport.startScreen.x,
+          screen.y - this.dragSupport.startScreen.y,
+        );
+        if (movedPx < 4) return;
+        this.dragSupport.moved = true;
+        this.host.onStatus("Dragging support — drop it on a node or member to move it.");
+      }
       const end = this.snapPoint(world);
       const length = editing.distance(this.dragSupport.original, end);
       const angleDeg =
@@ -352,9 +382,17 @@ export class Editor {
     }
 
     if (this.dragNode) {
+      if (!this.dragNode.moved) {
+        const screen = this.screenPoint(event);
+        const movedPx = Math.hypot(
+          screen.x - this.dragNode.startScreen.x,
+          screen.y - this.dragNode.startScreen.y,
+        );
+        if (movedPx < 4) return;
+        this.dragNode.moved = true;
+      }
       const snapped = this.snapPoint(world);
       editing.moveNode(project, this.dragNode.nodeId, snapped.x, snapped.y);
-      this.dragNode.moved = true;
       this.requestRender();
       return;
     }
@@ -375,24 +413,12 @@ export class Editor {
     }
 
     if (this.rigidDrag) {
-      const arc = hitRigidArc(project, world, this.camera, 8);
-      let targetArc: RigidArcHit | null = null;
-      let targetMemberId: string | null = null;
-      if (arc && arc.nodeId === this.rigidDrag.nodeId) {
-        targetArc = arc;
-      } else {
-        const hit = hitMember(project, world, this.camera, 10);
-        if (
-          hit &&
-          hit.member.id !== this.rigidDrag.memberId &&
-          (hit.member.nodeI === this.rigidDrag.nodeId || hit.member.nodeJ === this.rigidDrag.nodeId)
-        ) {
-          targetMemberId = hit.member.id;
-        }
-      }
-      this.rigidDrag.targetArc = targetArc;
+      const hit = hitMember(project, world, this.camera, 10);
+      const targetMemberId =
+        hit && hit.member.id !== this.rigidDrag.memberId ? hit.member.id : null;
       this.rigidDrag.targetMemberId = targetMemberId;
-      this.hoveredRigidArc = targetArc;
+      this.hoveredMemberId = targetMemberId;
+      this.canvas.style.cursor = targetMemberId ? "pointer" : "crosshair";
       this.requestRender();
       return;
     }
@@ -427,7 +453,7 @@ export class Editor {
       this.liveDraw = null;
       const target = this.snapPoint(this.worldPoint(event));
       const tolerance = this.tolerance(12);
-      if (editing.distance(target, drag.original) > tolerance) {
+      if (drag.moved && editing.distance(target, drag.original) > tolerance) {
         this.host.mutate((p) => {
           p.supports = p.supports.filter((s) => s.nodeId !== drag.nodeId);
           const node = editing.ensureNodeAt(p, target, tolerance);
@@ -435,8 +461,10 @@ export class Editor {
           p.supports.push({ nodeId: node.id, kind: drag.kind });
           editing.removeOrphanNodes(p);
         });
+        this.host.onStatus("Support moved.");
+      } else {
+        this.host.onStatus("");
       }
-      this.host.onStatus("");
       this.requestRender();
       return;
     }
@@ -466,18 +494,39 @@ export class Editor {
     if (this.rigidDrag) {
       const drag = this.rigidDrag;
       this.rigidDrag = null;
-      this.hoveredRigidArc = null;
-      if (drag.targetArc) {
-        const arc = drag.targetArc;
-        this.host.mutate((p) => editing.addToRigidGroup(p, drag.nodeId, arc.groupIndex, drag.memberId));
-      } else if (drag.targetMemberId) {
-        const target = drag.targetMemberId;
-        this.host.mutate((p) => editing.createRigidGroup(p, drag.nodeId, drag.memberId, target));
-      } else {
-        // Dropped on empty space: detach the member into its own rotational group (hinge).
-        this.host.mutate((p) => editing.detachFromRigidGroup(p, drag.nodeId, drag.memberId));
+      this.hoveredMemberId = null;
+      const project = this.host.getProject();
+      const source = project.members.find((m) => m.id === drag.memberId);
+      const target = drag.targetMemberId
+        ? project.members.find((m) => m.id === drag.targetMemberId)
+        : undefined;
+      if (!source || !target) {
+        this.host.onStatus("Rigid group operation cancelled — drop onto another member sharing a vertex.");
+        this.requestRender();
+        return;
       }
-      this.host.onStatus("");
+      const sharedNodeId =
+        [source.nodeI, source.nodeJ].find((id) => id === target.nodeI || id === target.nodeJ) ?? null;
+      if (!sharedNodeId) {
+        this.host.onStatus(
+          "❌ Error: both members must share a common vertex to modify a rigid group.",
+        );
+        this.requestRender();
+        return;
+      }
+      if (drag.mode === "rigid-add") {
+        const sourceId = source.id;
+        const targetId = target.id;
+        this.host.mutate((p) => editing.addPairToRigidGroup(p, sharedNodeId, sourceId, targetId));
+        this.host.onStatus("✅ Member ends connected in a rigid group.");
+      } else {
+        const sourceId = source.id;
+        const targetId = target.id;
+        this.host.mutate((p) =>
+          editing.removePairFromRigidGroup(p, sharedNodeId, sourceId, targetId),
+        );
+        this.host.onStatus("✅ Member ends disconnected (hinged).");
+      }
       this.requestRender();
     }
   };
@@ -508,10 +557,15 @@ export class Editor {
     const load = support || node || member ? null : hitLoad(project, world, this.camera, 8);
     const arc = support || node || member || load ? null : hitRigidArc(project, world, this.camera, 6);
     const nodeId = support?.nodeId ?? node?.id ?? null;
-    if (nodeId) this.setSelection(nodeId, null, null);
-    else if (member) this.setSelection(null, member.member.id, null);
+    if (support) this.setSelection(null, null, null, support.nodeId, null);
+    else if (node) this.setSelection(node.id, null, null);
+    else if (arc) {
+      this.setSelection(null, null, null, null, {
+        nodeId: arc.nodeId,
+        groupIndex: arc.groupIndex,
+      });
+    } else if (member) this.setSelection(null, member.member.id, null);
     else if (load) this.setSelection(null, null, load.index);
-    else if (arc) this.setSelection(arc.nodeId, null, null);
     this.host.openContextMenu(event.clientX, event.clientY, {
       world,
       nodeId,
@@ -529,23 +583,39 @@ export class Editor {
   }
 
   private onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      // Esc cancels whatever operation is active and returns to Select.
+      if (this.isTypingTarget(event.target) && event.target instanceof HTMLElement) {
+        event.target.blur();
+      }
+      this.dragNode = null;
+      this.dragSupport = null;
+      this.panState = null;
+      if (this.tool !== "select") this.setTool("select");
+      else {
+        this.drawStart = null;
+        this.liveDraw = null;
+        this.rigidDrag = null;
+        this.hoveredRigidArc = null;
+      }
+      this.setSelection(null, null, null);
+      this.host.onStatus("Select tool");
+      return;
+    }
     if (this.isTypingTarget(event.target)) return;
     if (event.code === "Space") {
       this.spaceDown = true;
       event.preventDefault();
       return;
     }
-    if (event.key === "Escape") {
-      this.drawStart = null;
-      this.liveDraw = null;
-      this.rigidDrag = null;
-      this.hoveredRigidArc = null;
-      this.setSelection(null, null, null);
-      return;
-    }
     if (event.key === "Delete" || event.key === "Backspace") {
       if (this.readOnly) return;
-      if (this.selectedNodeId || this.selectedMemberId) {
+      if (
+        this.selectedNodeId ||
+        this.selectedMemberId ||
+        this.selectedSupportNodeId ||
+        this.selectedLoadIndex !== null
+      ) {
         event.preventDefault();
         this.deleteSelection();
       }
@@ -560,11 +630,15 @@ export class Editor {
     nodeId: string | null,
     memberId: string | null,
     loadIndex: number | null = null,
+    supportNodeId: string | null = null,
+    rigidGroup: RigidGroupSelection | null = null,
   ): void {
     this.selectedNodeId = nodeId;
     this.selectedMemberId = memberId;
     this.selectedLoadIndex = loadIndex;
-    this.host.onSelectionChanged(nodeId, memberId, loadIndex);
+    this.selectedSupportNodeId = supportNodeId;
+    this.selectedRigidGroup = rigidGroup;
+    this.host.onSelectionChanged(nodeId, memberId, loadIndex, supportNodeId, rigidGroup);
     this.requestRender();
   }
 
@@ -575,6 +649,7 @@ export class Editor {
     this.rigidDrag = null;
     this.hoveredRigidArc = null;
     this.canvas.style.cursor = tool === "pan" ? "grab" : "default";
+    this.host.onToolChanged(tool);
     this.requestRender();
   }
 
@@ -583,9 +658,17 @@ export class Editor {
     const nodeId = this.selectedNodeId;
     const memberId = this.selectedMemberId;
     const loadIndex = this.selectedLoadIndex;
+    const supportNodeId = this.selectedSupportNodeId;
     if (loadIndex !== null) {
       this.host.mutate((p) => {
         p.loads.splice(loadIndex, 1);
+      });
+      this.setSelection(null, null, null);
+      return;
+    }
+    if (supportNodeId && !nodeId && !memberId) {
+      this.host.mutate((p) => {
+        p.supports = p.supports.filter((s) => s.nodeId !== supportNodeId);
       });
       this.setSelection(null, null, null);
       return;

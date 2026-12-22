@@ -261,13 +261,13 @@ body,
 .properties-panel {
   position: absolute;
   top: 0;
-  right: 0;
+  left: 0;
   bottom: 1.75rem;
   width: 250px;
   padding: 0.75rem;
   background: rgb(255 255 255 / 0.96);
-  border-left: 1px solid var(--border);
-  box-shadow: -4px 0 12px rgb(15 23 42 / 0.06);
+  border-right: 1px solid var(--border);
+  box-shadow: 4px 0 12px rgb(15 23 42 / 0.06);
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -276,7 +276,7 @@ body,
 }
 
 .properties-panel--selected {
-  border-left: 3px solid #2563eb;
+  border-right: 3px solid #2563eb;
   background: rgb(239 246 255 / 0.97);
 }
 
@@ -339,6 +339,35 @@ body,
   flex-wrap: wrap;
   gap: 0.35rem;
   margin-top: 0.15rem;
+}
+
+.props-section-title {
+  margin: 0.25rem 0 0;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.rigid-props-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  padding: 0.4rem;
+  background: #f8fafc;
+}
+
+.rigid-props-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+}
+
+.rigid-props-row input {
+  width: 5.5rem;
 }
 
 .status-bar {
@@ -494,15 +523,61 @@ body,
   color: var(--muted);
 }
 
-.lib-family {
-  font-size: 0.78rem;
-  padding-bottom: 0.25rem;
-}
-
 .lib-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 0.4rem;
+}
+
+.ribbon-field select,
+.field select,
+.rigid-group select {
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+  padding: 0.2rem 0.35rem;
+  font-size: 0.78rem;
+  background: #ffffff;
+  color: var(--text);
+  max-width: 15rem;
+}
+
+.rigid-dialog h3 {
+  margin: 0.25rem 0 0.15rem;
+  font-size: 0.88rem;
+}
+
+.rigid-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.55rem;
+}
+
+.rigid-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  padding: 0.5rem;
+  background: #f8fafc;
+  font-size: 0.78rem;
+}
+
+.rigid-group--new {
+  background: #eff6ff;
+}
+
+.rigid-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.rigid-row__label {
+  flex: 1;
 }
 
 .checks-table {

@@ -14,14 +14,14 @@ import {
   type Project,
   type ProjectOptions,
   type RigidGroup,
-  type SectionFamily,
+  type SectionShape,
   type SectionType,
   type SolverSettings,
   type Support,
 } from "../model/types.ts";
 import type { SolverResult } from "../model/results.ts";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Defensive limits to keep malformed/hostile files from freezing the browser. */
 export const LIMITS = {
@@ -31,7 +31,6 @@ export const LIMITS = {
   maxSupports: 5000,
   maxRigidGroups: 5000,
   maxMaterials: 500,
-  maxFamilies: 500,
   maxSectionTypes: 2000,
   maxStringLength: 200,
 } as const;
@@ -204,11 +203,21 @@ function parseLoads(value: Json, path: string): Load[] {
         mz: number(obj.mz ?? 0, `${p}.mz`),
       };
     }
-    return {
+    const udl: Load = {
       kind: "member-udl",
       memberId: nonEmptyString(obj.memberId, `${p}.memberId`),
-      qy: number(obj.qy, `${p}.qy`),
+      qy: number(obj.qy ?? 0, `${p}.qy`),
     };
+    if (obj.q !== undefined && obj.q !== null) udl.q = number(obj.q, `${p}.q`);
+    if (obj.angle !== undefined && obj.angle !== null) udl.angle = number(obj.angle, `${p}.angle`);
+    if (obj.distribution !== undefined && obj.distribution !== null) {
+      udl.distribution = oneOf(obj.distribution, `${p}.distribution`, [
+        "uniform",
+        "linear",
+        "triangular",
+      ] as const);
+    }
+    return udl;
   });
 }
 
@@ -230,16 +239,18 @@ function parseMaterials(value: Json, path: string): Material[] {
   });
 }
 
-function parseFamilies(value: Json, path: string): SectionFamily[] {
-  return array(value, path, LIMITS.maxFamilies).map((raw, i) => {
-    const p = `${path}[${i}]`;
-    const obj = record(raw, p);
-    return {
-      id: nonEmptyString(obj.id, `${p}.id`),
-      name: nonEmptyString(obj.name, `${p}.name`),
-      shape: oneOf(obj.shape, `${p}.shape`, ["I", "RHS", "RECT"] as const),
-    };
-  });
+function inferSectionShape(obj: Record<string, Json>): SectionShape {
+  if (obj.shape !== undefined && obj.shape !== null) {
+    return oneOf(obj.shape, "$.sectionTypes.shape", ["I", "RHS", "RECT"] as const);
+  }
+  // Backward compatibility with schema v1 files that did not have a shape field.
+  const hint = [obj.id, obj.name]
+    .filter((v): v is string => typeof v === "string")
+    .join(" ")
+    .toUpperCase();
+  if (hint.includes("RECT")) return "RECT";
+  if (hint.includes("RHS") || hint.includes("SHS") || hint.includes("CHS")) return "RHS";
+  return "I";
 }
 
 function parseSectionTypes(value: Json, path: string): SectionType[] {
@@ -254,8 +265,8 @@ function parseSectionTypes(value: Json, path: string): SectionType[] {
     }
     return {
       id: nonEmptyString(obj.id, `${p}.id`),
-      familyId: nonEmptyString(obj.familyId, `${p}.familyId`),
       name: nonEmptyString(obj.name, `${p}.name`),
+      shape: inferSectionShape(obj),
       A: positiveNumber(obj.A, `${p}.A`),
       Iz: positiveNumber(obj.Iz, `${p}.Iz`),
       Wz: positiveNumber(obj.Wz, `${p}.Wz`),
@@ -294,7 +305,6 @@ export function parseProject(raw: Json): Project {
     rigidGroups: parseRigidGroups(obj.rigidGroups ?? [], "$.rigidGroups"),
     loads: parseLoads(obj.loads ?? [], "$.loads"),
     materials: parseMaterials(obj.materials ?? [], "$.materials"),
-    families: parseFamilies(obj.families ?? [], "$.families"),
     sectionTypes: parseSectionTypes(obj.sectionTypes ?? [], "$.sectionTypes"),
   };
   if (obj.results !== undefined && obj.results !== null) {
@@ -341,7 +351,6 @@ export function createEmptyProject(name = "Untitled"): Project {
     rigidGroups: [],
     loads: [],
     materials: [],
-    families: [],
     sectionTypes: [],
   };
 }

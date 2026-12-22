@@ -31,12 +31,13 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await page.locator('[data-prop="default-support"]').selectOption("roller");
   await page.mouse.click(cx + halfSpan, cy);
 
-  // Uniform load on the member (-10 kN/m = downward).
+  // Member load on the member (10 kN/m downward from the top, default -90°).
   await page.locator('[data-tool="member-load"]').click();
   await page.mouse.click(cx, cy);
   const loadModal = page.locator(".modal");
   await expect(loadModal).toBeVisible();
-  await loadModal.locator('input[type="number"]').fill("-10");
+  await expect(loadModal.locator('[data-prop="member-load-angle"]')).toHaveValue("-90");
+  await loadModal.locator('[data-prop="member-load-magnitude"]').fill("10");
   await loadModal.getByRole("button", { name: /Save load/ }).click();
   await expect(loadModal).toBeHidden();
 
@@ -119,7 +120,6 @@ test("opening a solved project jumps straight to the read-only Results view", as
     rigidGroups: [],
     loads: [],
     materials: [],
-    families: [],
     sectionTypes: [],
     results: {
       solverVersion: "0.2.0",
@@ -145,7 +145,7 @@ test("opening a solved project jumps straight to the read-only Results view", as
   await expect(page.locator(".ribbon__tab.is-active")).toContainText("Results");
 });
 
-test("context menu, merged Draw/Edit move tool and undo/redo", async ({ page }) => {
+test("context menu, Draw/Edit selection and undo/redo", async ({ page }) => {
   await page.goto("/");
   await page.locator('[data-tab="draw"]').click();
   await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -182,14 +182,165 @@ test("context menu, merged Draw/Edit move tool and undo/redo", async ({ page }) 
   await expect(menu).toBeHidden();
   await expect(page.locator("#status-bar")).toContainText("1 supports");
 
-  // Draw/Edit tab contains the Move Node tool and undo/redo buttons.
-  await expect(page.locator('[data-tool="move"]')).toBeVisible();
+  // Draw/Edit tab contains the Select tool and undo/redo buttons (no separate Move Node tool).
+  await expect(page.locator('[data-tool="select"]')).toBeVisible();
+  await expect(page.locator('[data-tool="move"]')).toHaveCount(0);
   await page.locator('[data-action="undo"]').click();
   await expect(page.locator("#status-bar")).toContainText("0 supports");
   await page.locator('[data-action="redo"]').click();
   await expect(page.locator("#status-bar")).toContainText("1 supports");
   await page.locator('[data-action="undo"]').click();
   await expect(page.locator("#status-bar")).toContainText("0 supports");
+});
+
+test("ribbon groups, File library, tooltips and Esc returns to Select", async ({ page }) => {
+  await page.goto("/");
+  const ribbon = page.locator("#ribbon-panel");
+
+  // Materials and Sections libraries live in the File tab.
+  await page.locator('[data-tab="file"]').click();
+  await ribbon.getByRole("button", { name: /Materials/ }).click();
+  await expect(page.locator(".modal")).toContainText("Materials");
+  await page.locator(".modal").getByRole("button", { name: "Done" }).click();
+  await expect(page.locator(".modal")).toBeHidden();
+  await ribbon.getByRole("button", { name: /Sections/ }).click();
+  await expect(page.locator(".modal")).toContainText("Sections");
+  await page.locator(".modal").getByRole("button", { name: "Done" }).click();
+  await expect(page.locator(".modal")).toBeHidden();
+
+  await page.locator('[data-tab="draw"]').click();
+  await expect(ribbon).toContainText("Select & Pan");
+  await expect(ribbon).toContainText("Beam / Member");
+  await expect(ribbon).toContainText("Properties");
+  await expect(ribbon).toContainText("Support");
+  await expect(ribbon).toContainText("Loads");
+  await expect(ribbon).toContainText("Rigid Groups");
+  await expect(ribbon).not.toContainText("Family");
+  await expect(ribbon.locator('[data-tool="move"]')).toHaveCount(0);
+  await expect(ribbon.locator('[data-toggle="grid"]')).toHaveCount(0);
+  await expect(ribbon.locator('[data-toggle="labels"]')).toHaveCount(0);
+  await expect(ribbon.locator('[data-toggle="loads"]')).toHaveCount(0);
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("title", /draw/i);
+
+  // Esc cancels the active tool and returns to Select.
+  await page.locator('[data-tool="member"]').click();
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+});
+
+test("member label selection, node drag, support editing and rigid group properties", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // Draw an L-shape: horizontal member + vertical member from the right node.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy, { steps: 5 });
+  await page.mouse.up();
+  await page.mouse.move(cx + 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy - 120, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator("#status-bar")).toContainText("3 nodes · 2 members");
+
+  const panel = page.locator("#properties-panel");
+  // Member material/section label below the midpoint selects the member.
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(cx, cy + 12);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  await expect(panel).not.toContainText(/\bM1\b|\bN1\b/);
+
+  // With a member selected, clicking Member Load opens its dialog immediately.
+  await page.locator('[data-tool="member-load"]').click();
+  const loadModal = page.locator(".modal");
+  await expect(loadModal).toBeVisible();
+  await expect(loadModal.locator('[data-prop="member-load-angle"]')).toHaveValue("-90");
+  await loadModal.getByRole("button", { name: "Cancel" }).click();
+  await expect(loadModal).toBeHidden();
+
+  // Clicking the rigid-group arc around the right vertex selects the rigid group.
+  await page.mouse.click(cx + 160 - 12, cy - 12);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Rigid group/);
+  await expect(panel.locator('[data-prop="rigid-group-angle"]')).toHaveCount(2);
+
+  // Nodes move by default in Select.
+  await page.mouse.click(cx - 160, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
+  const yBefore = await panel.locator('[data-prop="node-y"]').inputValue();
+  await page.mouse.move(cx - 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx - 160, cy - 40, { steps: 5 });
+  await page.mouse.up();
+  const yAfter = await panel.locator('[data-prop="node-y"]').inputValue();
+  expect(yAfter).not.toBe(yBefore);
+
+  // Support is selectable and its type is editable in Properties.
+  await page.locator('[data-tool="support"]').click();
+  await page.mouse.click(cx - 160, cy - 40);
+  await expect(page.locator("#status-bar")).toContainText("1 supports");
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(cx - 160, cy - 40 + 16);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Support/);
+  await panel.locator('[data-prop="support-kind"]').selectOption("fixed");
+  await expect(panel.locator('[data-prop="support-kind"]')).toHaveValue("fixed");
+});
+
+test("rigid group drag add/remove and no-common-vertex error", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // L-shape sharing the right vertex.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy, { steps: 5 });
+  await page.mouse.up();
+  await page.mouse.move(cx + 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy - 120, { steps: 5 });
+  await page.mouse.up();
+
+  // Remove from rigid group: drag horizontal member onto vertical member.
+  await page.locator('[data-tool="rigid-remove"]').click();
+  await page.mouse.move(cx + 80, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy - 80, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator("#status-bar")).toContainText(/disconnected/i);
+
+  // Undo, then add them back to a rigid group.
+  await page.locator('[data-action="undo"]').click();
+  await page.locator('[data-tool="rigid-add"]').click();
+  await page.mouse.move(cx + 80, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy - 80, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator("#status-bar")).toContainText(/connected in a rigid group/i);
+
+  // A separate member has no common vertex -> operation error.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - 160, cy + 160);
+  await page.mouse.down();
+  await page.mouse.move(cx, cy + 160, { steps: 5 });
+  await page.mouse.up();
+  await page.locator('[data-tool="rigid-add"]').click();
+  await page.mouse.move(cx + 80, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx - 80, cy + 160, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator("#status-bar")).toContainText(/must share a common vertex/i);
 });
 
 test("properties panel, load selection and movable support", async ({ page }) => {
@@ -215,34 +366,36 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await page.locator('[data-tool="select"]').click();
   await page.mouse.click(cx, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  await expect(panel.locator('[data-prop="member-material"]')).toHaveValue("steel-S235");
   await expect(panel.locator('[data-prop="member-section"]')).toHaveValue("HEA200");
   await panel.locator('[data-prop="member-section"]').selectOption("HEA300");
   await expect(panel.locator('[data-prop="member-section"]')).toHaveValue("HEA300");
 
-  // Add a uniform load, then select the load by clicking its rectangle.
+  // Add a member load, then select the load by clicking its rectangle.
   await page.locator('[data-tool="member-load"]').click();
   await page.mouse.click(cx, cy);
   const loadModal = page.locator(".modal");
   await expect(loadModal).toBeVisible();
-  await loadModal.locator('input[type="number"]').fill("-10");
+  await loadModal.locator('[data-prop="member-load-magnitude"]').fill("10");
   await loadModal.getByRole("button", { name: /Save load/ }).click();
   await expect(loadModal).toBeHidden();
 
   await page.locator('[data-tool="select"]').click();
   await page.mouse.click(cx, cy - 12); // inside the transparent UDL rectangle
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Uniform load/);
-  await expect(panel.locator('[data-prop="load-qy"]')).toHaveValue("-10");
-  await panel.locator('[data-prop="load-qy"]').fill("-20");
-  await panel.locator('[data-prop="load-qy"]').press("Enter");
-  await expect(panel.locator('[data-prop="load-qy"]')).toHaveValue("-20");
+  await expect(panel.locator('[data-prop="load-magnitude"]')).toHaveValue("10");
+  await expect(panel.locator('[data-prop="load-angle"]')).toHaveValue("-90");
+  await panel.locator('[data-prop="load-magnitude"]').fill("20");
+  await panel.locator('[data-prop="load-magnitude"]').press("Enter");
+  await expect(panel.locator('[data-prop="load-magnitude"]')).toHaveValue("20");
   await panel.getByRole("button", { name: /Delete load/ }).click();
   await expect(panel.locator('[data-prop-badge="default"]')).toBeVisible();
 
-  // Add a pin support, then drag the support symbol to the right node.
+  // Add a pin support, then drag the support symbol to the right node in Select.
   await page.locator('[data-tool="support"]').click();
   await page.mouse.click(cx - 160, cy);
   await expect(page.locator("#status-bar")).toContainText("1 supports");
-  await page.locator('[data-tool="move"]').click();
+  await page.locator('[data-tool="select"]').click();
   await page.mouse.move(cx - 160, cy + 20); // support symbol below the left node
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 8 });

@@ -4,7 +4,8 @@
  * Pure TypeScript (no DOM/WebGL) so it can run inside a WebWorker and in unit
  * tests. All values are strict SI (see AGENTIC.md §2).
  */
-import type { Member, Project } from "../core/model/types.ts";
+import type { Member, MemberLoadDistribution, Project } from "../core/model/types.ts";
+import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
 import type {
   DiagramPoint,
   MemberResult,
@@ -13,7 +14,7 @@ import type {
   SolverResult,
 } from "../core/model/results.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
-import { mergeSectionTypes } from "../core/families/library.ts";
+import { mergeSectionTypes } from "../core/sections/library.ts";
 import { localElementStiffness, type Matrix6 } from "./element-stiffness.ts";
 import {
   elementGeometry,
@@ -22,7 +23,12 @@ import {
   localToGlobalVector,
 } from "./transformation.ts";
 import { buildDofMap, memberEndKey } from "./dof-map.ts";
-import { localEquivalentLoads, selfWeightQy, udlLocalComponents } from "./loads.ts";
+import {
+  distributedLocalComponents,
+  distributionAverage,
+  localEquivalentLoadsForDistribution,
+  selfWeightQy,
+} from "./loads.ts";
 import { SingularMatrixError, solveLinearSystem } from "./linear-system.ts";
 import { matVec, zeros, type Matrix } from "./matrix.ts";
 import { SolverError } from "./errors.ts";
@@ -160,12 +166,18 @@ export function analyzeProject(
 
   // --- loads ---------------------------------------------------------------
   report(0.35, "Assembling loads");
-  const addDistributedLoad = (assembly: MemberAssembly, qyGlobal: number) => {
-    const { qx, qy } = udlLocalComponents(qyGlobal, assembly.c, assembly.s);
-    const eq = localEquivalentLoads(qx, qy, assembly.L);
+  const addDistributedLoad = (
+    assembly: MemberAssembly,
+    qxGlobal: number,
+    qyGlobal: number,
+    distribution: MemberLoadDistribution = "uniform",
+  ) => {
+    const { qx, qy } = distributedLocalComponents(qxGlobal, qyGlobal, assembly.c, assembly.s);
+    const eq = localEquivalentLoadsForDistribution(qx, qy, assembly.L, distribution);
     for (let i = 0; i < 6; i++) assembly.eqLocal[i]! += eq[i]!;
-    assembly.qxTotal += qx;
-    assembly.qyTotal += qy;
+    const avg = distributionAverage(distribution);
+    assembly.qxTotal += qx * avg;
+    assembly.qyTotal += qy * avg;
   };
 
   for (const load of project.loads) {
@@ -186,7 +198,18 @@ export function analyzeProject(
           `Member load references missing member ${load.memberId}.`,
         );
       }
-      addDistributedLoad(assembly, load.qy);
+      if (load.q !== undefined) {
+        const angle = load.angle ?? DEFAULT_LOAD_ANGLE_DEG;
+        const rad = (angle * Math.PI) / 180;
+        addDistributedLoad(
+          assembly,
+          load.q * Math.cos(rad),
+          load.q * Math.sin(rad),
+          load.distribution ?? "uniform",
+        );
+      } else {
+        addDistributedLoad(assembly, 0, load.qy, "uniform");
+      }
     }
   }
 
@@ -195,7 +218,12 @@ export function analyzeProject(
       const material = materialById.get(assembly.member.materialId);
       const section = sectionById.get(assembly.member.sectionTypeId);
       if (!material || !section) continue;
-      addDistributedLoad(assembly, selfWeightQy(material.density, section.A, project.solver.g));
+      addDistributedLoad(
+        assembly,
+        0,
+        selfWeightQy(material.density, section.A, project.solver.g),
+        "uniform",
+      );
     }
   }
 
