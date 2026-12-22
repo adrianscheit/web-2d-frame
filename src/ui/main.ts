@@ -4,7 +4,6 @@ import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import { createEmptyProject, parseProjectJson, serializeProject } from "../core/schema/schema.ts";
 import { validateProject } from "../core/validator/validator.ts";
-import { computeIndicativeChecks } from "../core/checks/indicative.ts";
 import { History } from "../core/history.ts";
 import * as editing from "../core/model/editing.ts";
 import type { SolverRequest, SolverResponse } from "../solver/worker.ts";
@@ -28,7 +27,6 @@ import {
   formatForce,
   formatLength,
   formatMoment,
-  formatStress,
   lengthUnitLabel,
   forceUnitLabel,
   stressUnitLabel,
@@ -173,8 +171,6 @@ function refreshRibbon(): void {
     defaultSectionTypeId: sectionTypeId,
     defaultSupportKind: supportKind,
     diagramMode: editor.diagramMode,
-    showDeformed: editor.showDeformed,
-    showReactions: editor.showReactions,
     deformationScale: editor.deformationScale,
     project,
     hasResults: Boolean(project.results),
@@ -708,7 +704,7 @@ async function newProject(): Promise<void> {
   dirty = false;
   document.title = "Frame2D — 2D Frame Editor";
   editor.setSelection(null, null);
-  editor.diagramMode = "none";
+  editor.diagramMode = "deformed";
   setActiveTab("draw");
   zoomToFitAfterLayout();
   setStatus("New project created");
@@ -724,7 +720,7 @@ function applyLoadedProject(loaded: Project, message: string): void {
   dirty = false;
   document.title = `Frame2D — ${project.name}`;
   editor.setSelection(null, null);
-  editor.diagramMode = "none";
+  editor.diagramMode = "deformed";
   if (project.results) {
     editor.deformationScale = computeDeformationScale(project, project.results);
     setActiveTab("results");
@@ -854,9 +850,7 @@ async function runSolver(): Promise<void> {
     project.results = result;
     editor.clearResultSelection();
     editor.deformationScale = computeDeformationScale(project, result);
-    editor.diagramMode = "none";
-    editor.showDeformed = true;
-    editor.showReactions = true;
+    editor.diagramMode = "deformed";
     setActiveTab("results");
     markDirty();
     refresh();
@@ -875,55 +869,6 @@ async function runSolver(): Promise<void> {
     setStatus("Solver failed");
   }
 }
-
-async function showChecks(): Promise<void> {
-  if (!project.results) {
-    await alertDialog(modalHost, "No results", "Run the solver first.");
-    return;
-  }
-  const checks = computeIndicativeChecks(project, project.results);
-  const headers = ["Member", "Axial σ", "Bending σ", "Utilization", "Max δ", "Limit L/250", "Deflection"];
-  const rows = checks.members.map((c, index) =>
-    el(
-      "tr",
-      {},
-      el("td", { text: `Member ${index + 1}` }),
-      el("td", { text: formatStress(c.axialStress, project.options.stressUnit) }),
-      el("td", { text: formatStress(c.bendingStress, project.options.stressUnit) }),
-      el("td", { text: `${(c.utilization * 100).toFixed(1)}%`, class: c.stressOk ? "ok" : "bad" }),
-      el("td", { text: formatLength(c.maxDeflection, project.options.lengthUnit, 4) }),
-      el("td", { text: formatLength(c.deflectionLimit, project.options.lengthUnit, 4) }),
-      el("td", { text: c.deflectionOk ? "✅" : "❌" }),
-    ),
-  );
-  const table = el(
-    "table",
-    { class: "checks-table" },
-    el("thead", {}, el("tr", {}, ...headers.map((h) => el("th", { text: h })))),
-    el("tbody", {}, ...rows),
-  );
-  const content = el(
-    "div",
-    { class: "modal__stack" },
-    el("p", {
-      class: "modal__text",
-      text: "Indicative elastic checks only — NOT a full Eurocode design check. Results are provided with no guarantee of accuracy.",
-    }),
-    table,
-    el(
-      "div",
-      { class: "modal__actions" },
-      el("button", {
-        class: "btn btn--primary",
-        text: "Close",
-        attrs: { type: "button" },
-        on: { click: () => handle.close() },
-      }),
-    ),
-  );
-  const handle = modalHost.open({ title: "✅ Indicative Checks", content, width: "760px" });
-}
-
 
 const ribbonCallbacks: RibbonCallbacks = {
   onTabChange: setActiveTab,
@@ -988,21 +933,10 @@ const ribbonCallbacks: RibbonCallbacks = {
     editor.requestRender();
     refreshRibbon();
   },
-  onToggleDeformed: () => {
-    editor.showDeformed = !editor.showDeformed;
-    editor.requestRender();
-    refreshRibbon();
-  },
-  onToggleReactions: () => {
-    editor.showReactions = !editor.showReactions;
-    editor.requestRender();
-    refreshRibbon();
-  },
   onDeformationScale: (scale) => {
     editor.deformationScale = scale;
     editor.requestRender();
   },
-  onShowChecks: () => void showChecks(),
 };
 
 // --- init ------------------------------------------------------------------

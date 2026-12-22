@@ -15,8 +15,6 @@ export interface RibbonState {
   defaultSectionTypeId: string;
   defaultSupportKind: SupportKind;
   diagramMode: DiagramMode;
-  showDeformed: boolean;
-  showReactions: boolean;
   deformationScale: number;
   project: Project;
   hasResults: boolean;
@@ -42,10 +40,7 @@ export interface RibbonCallbacks {
   onRedo(): void;
   onRunSolver(): void;
   onDiagramMode(mode: DiagramMode): void;
-  onToggleDeformed(): void;
-  onToggleReactions(): void;
   onDeformationScale(scale: number): void;
-  onShowChecks(): void;
 }
 
 function group(title: string, ...children: HTMLElement[]): HTMLElement {
@@ -68,20 +63,6 @@ function toolButton(
     class: `btn btn--ribbon${state.tool === tool ? " is-active" : ""}`,
     title: tooltip,
     attrs: { "data-tool": tool, "aria-pressed": String(state.tool === tool) },
-  });
-}
-
-function toggleButton(
-  label: string,
-  active: boolean,
-  onClick: () => void,
-  testId: string,
-  tooltip: string,
-): HTMLButtonElement {
-  return button(label, onClick, {
-    class: `btn btn--ribbon${active ? " is-active" : ""}`,
-    title: tooltip,
-    attrs: { "data-toggle": testId, "aria-pressed": String(active) },
   });
 }
 
@@ -271,13 +252,19 @@ export function renderRibbon(
       }),
     ),
     group(
-      "Deformation",
-      toggleButton(
+      "Diagrams",
+      diagramButton("📊 N", "axial", "Show the axial force diagram."),
+      diagramButton("📊 T", "shear", "Show the shear force diagram."),
+      diagramButton("📊 M", "moment", "Show the bending moment diagram."),
+      diagramButton(
         "📈 Deformed Shape",
-        state.showDeformed,
-        callbacks.onToggleDeformed,
         "deformed",
-        "Show or hide the exaggerated deformed shape.",
+        "Show the exaggerated deformed shape.",
+      ),
+      diagramButton(
+        "✅ Indicative Checks",
+        "checks",
+        "Show indicative elastic stress and deflection checks on member labels (educational only — NOT a full Eurocode design check).",
       ),
       el(
         "label",
@@ -287,35 +274,11 @@ export function renderRibbon(
       ),
     ),
     group(
-      "Reactions",
-      toggleButton(
-        "🔄 Reactions",
-        state.showReactions,
-        callbacks.onToggleReactions,
-        "reactions",
-        "Show or hide support reactions.",
-      ),
-    ),
-    group(
-      "Diagrams",
-      diagramButton("📊 N", "axial", "Show the axial force diagram."),
-      diagramButton("📊 T", "shear", "Show the shear force diagram."),
-      diagramButton("📊 M", "moment", "Show the bending moment diagram."),
-      diagramButton("🚫 None", "none", "Hide internal force diagrams."),
-    ),
-    group(
-      "Checks",
-      button("✅ Indicative Checks", callbacks.onShowChecks, {
-        class: "btn btn--ribbon",
-        title: "Open indicative elastic stress and deflection checks (educational only).",
-      }),
-    ),
-    group(
       "Status",
       el("span", {
         class: "ribbon-note",
         text: state.hasResults
-          ? "✅ Results available — click reactions or members in the viewport for details"
+          ? "✅ Results available — reactions are always shown; click reactions or members for details"
           : "No results yet — run the solver",
       }),
     ),

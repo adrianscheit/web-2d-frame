@@ -118,9 +118,17 @@ test("draw → support → load → solve → results workflow", async ({ page }
 
   // Results view is active and read-only.
   await expect(page.locator("#status-bar")).toContainText("Read-only results");
+  // Deformed shape is the default diagram; "None" and the Reactions toggle are gone.
+  await expect(page.locator('[data-diagram="deformed"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-diagram="none"]')).toHaveCount(0);
+  await expect(page.locator('[data-toggle="reactions"]')).toHaveCount(0);
+  await expect(page.locator('[data-toggle="deformed"]')).toHaveCount(0);
+  await expect(
+    page.locator(".ribbon-group__title").filter({ hasText: /^Reactions$/ }),
+  ).toHaveCount(0);
   await expect(page.locator('[data-diagram="moment"]')).toBeVisible();
   await page.locator('[data-diagram="moment"]').click();
-  await page.locator('[data-diagram="none"]').click();
+  await expect(page.locator('[data-diagram="moment"]')).toHaveAttribute("aria-pressed", "true");
 
   // Results are selectable for extra info, while model properties stay hidden.
   await expect(page.locator("#properties-panel")).toBeHidden();
@@ -131,13 +139,11 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await expect(page.locator("#result-info")).toContainText("Member result");
   await expect(page.locator("#result-info")).toContainText(/Max \|M\|/);
 
-  // Indicative checks dialog.
-  await page.getByRole("button", { name: /Indicative Checks/ }).click();
-  const checksModal = page.locator(".modal");
-  await expect(checksModal).toContainText(/NOT a full Eurocode design check/i);
-  await expect(checksModal.locator("table")).toBeVisible();
-  await checksModal.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(checksModal).toBeHidden();
+  // Indicative Checks is a diagram option printed on member labels (no dialog/table).
+  await page.locator('[data-diagram="checks"]').click();
+  await expect(page.locator('[data-diagram="checks"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".modal")).toHaveCount(0);
+  await expect(page.locator("table.checks-table")).toHaveCount(0);
 
   // Editing with existing results asks for confirmation.
   await page.locator('[data-tab="draw"]').click();

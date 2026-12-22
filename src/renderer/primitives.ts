@@ -57,8 +57,11 @@ export interface TextPrimitive {
   kind: "text";
   /** World position */
   position: Vec2;
+  /** Text to draw. May contain `\n` for multi-line labels. */
   text: string;
   color: string;
+  /** Optional per-line colors for multi-line text (index matches `text.split("\n")`). */
+  lineColors?: string[];
   /** Font size in CSS pixels */
   size?: number;
   align?: "left" | "center" | "right";

@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { Camera } from "../camera.ts";
-import { memberLabelLayout } from "../scene.ts";
+import {
+  MEMBER_LABEL_OFFSET_PX,
+  buildScene,
+  memberCheckLabelLines,
+  memberLabelLayout,
+  wrapLabelLine,
+  type SceneInput,
+} from "../scene.ts";
+import { analyzeProject } from "../../solver/analyze.ts";
+import { addUdl, simplySupportedBeam } from "../../test/fixtures.ts";
+import type { TextPrimitive } from "../primitives.ts";
 
 function testCamera(): Camera {
   const camera = new Camera();
@@ -20,7 +30,7 @@ describe("memberLabelLayout", () => {
     expect(layout.position.y).toBeGreaterThan(0);
     const screenMid = camera.worldToScreen({ x: 2, y: 0 });
     const labelScreen = camera.worldToScreen(layout.position);
-    expect(labelScreen.y).toBeCloseTo(screenMid.y - 12, 6);
+    expect(labelScreen.y).toBeCloseTo(screenMid.y - MEMBER_LABEL_OFFSET_PX, 6);
   });
 
   test("reversed member endpoints stay readable (never upside-down)", () => {
@@ -51,5 +61,89 @@ describe("memberLabelLayout", () => {
     const layout = memberLabelLayout({ x: 0, y: 0 }, { x: 0, y: 3 }, camera);
     expect(Math.abs(layout.rotation)).toBeCloseTo(Math.PI / 2, 12);
     expect(layout.position.x).not.toBeCloseTo(0, 6);
+  });
+});
+
+describe("member label wrapping and indicative checks", () => {
+  test("long labels wrap into multiple lines on whitespace", () => {
+    const lines = wrapLabelLine("S235 · HEA200 · Very long material and section description", 20);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(20);
+    expect(lines.join(" ")).toBe("S235 · HEA200 · Very long material and section description");
+  });
+
+  test("short labels stay on a single line", () => {
+    expect(wrapLabelLine("S235 · HEA200")).toEqual(["S235 · HEA200"]);
+  });
+
+  test("check lines are colorized green when passing and red when failing", () => {
+    const pass = memberCheckLabelLines(
+      {
+        memberId: "m1",
+        axialStress: 1e6,
+        bendingStress: 2e6,
+        strength: 235e6,
+        utilization: 0.1,
+        maxDeflection: 0.001,
+        deflectionLimit: 0.016,
+        deflectionOk: true,
+        stressOk: true,
+      },
+      { lengthUnit: "mm", forceUnit: "kN", stressUnit: "MPa" },
+    );
+    expect(pass.every((line) => line.color === "#047857")).toBe(true);
+    expect(pass.some((line) => line.text.includes("σN"))).toBe(true);
+    expect(pass.some((line) => line.text.includes("Util"))).toBe(true);
+    expect(pass.some((line) => line.text.includes("L/250"))).toBe(true);
+
+    const fail = memberCheckLabelLines(
+      {
+        memberId: "m1",
+        axialStress: 1e9,
+        bendingStress: 2e9,
+        strength: 235e6,
+        utilization: 12.5,
+        maxDeflection: 0.2,
+        deflectionLimit: 0.016,
+        deflectionOk: false,
+        stressOk: false,
+      },
+      { lengthUnit: "mm", forceUnit: "kN", stressUnit: "MPa" },
+    );
+    expect(fail.every((line) => line.color === "#b91c1c")).toBe(true);
+  });
+
+  test("Indicative Checks diagram renders check results in the member label", () => {
+    const project = simplySupportedBeam(4);
+    addUdl(project, "m1", -1000);
+    const results = analyzeProject(project);
+    const camera = testCamera();
+    const input: SceneInput = {
+      project,
+      camera,
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      selectedLoadIndex: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredLoadIndex: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: null,
+      results,
+      diagramMode: "checks",
+      deformationScale: 1,
+      showLabels: true,
+      showLoads: false,
+    };
+    const texts = buildScene(input).filter((p): p is TextPrimitive => p.kind === "text");
+    const label = texts.find((t) => t.text.includes("Util"));
+    expect(label).toBeDefined();
+    const lines = label!.text.split("\n");
+    expect(lines.length).toBeGreaterThan(3);
+    expect(label!.lineColors).toHaveLength(lines.length);
+    // First line is the material · section label in its neutral color.
+    expect(label!.lineColors![0]).toBe("#475569");
   });
 });

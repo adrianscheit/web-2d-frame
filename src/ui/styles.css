@@ -733,29 +733,5 @@ body,
   flex: 1;
 }
 
-.checks-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.78rem;
-}
 
-.checks-table th,
-.checks-table td {
-  border: 1px solid var(--border);
-  padding: 0.3rem 0.4rem;
-  text-align: right;
-}
-
-.checks-table th:first-child,
-.checks-table td:first-child {
-  text-align: left;
-}
-
-.ok {
-  color: #047857;
-}
-
-.bad {
-  color: #b91c1c;
-}
 

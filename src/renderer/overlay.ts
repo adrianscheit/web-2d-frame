@@ -29,19 +29,25 @@ export class TextOverlay {
     ctx.clearRect(0, 0, camera.width, camera.height);
     for (const label of texts) {
       const screen = camera.worldToScreen(label.position);
-      ctx.font = `${label.bold ? "600 " : ""}${label.size ?? 12}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      const fontSize = label.size ?? 12;
+      ctx.font = `${label.bold ? "600 " : ""}${fontSize}px system-ui, -apple-system, "Segoe UI", sans-serif`;
       ctx.fillStyle = label.color;
       ctx.textAlign = label.align ?? "center";
-      ctx.textBaseline = label.baseline ?? "middle";
-      if (label.rotation) {
-        ctx.save();
-        ctx.translate(screen.x, screen.y);
-        ctx.rotate(label.rotation);
-        ctx.fillText(label.text, 0, 0);
-        ctx.restore();
-      } else {
-        ctx.fillText(label.text, screen.x, screen.y);
+      const baseline = label.baseline ?? "middle";
+      ctx.textBaseline = baseline;
+      const lines = label.text.split("\n");
+      const lineHeight = fontSize * 1.25;
+      const blockHeight = (lines.length - 1) * lineHeight;
+      const startY =
+        baseline === "middle" ? -blockHeight / 2 : baseline === "bottom" ? -blockHeight : 0;
+      ctx.save();
+      ctx.translate(screen.x, screen.y);
+      if (label.rotation) ctx.rotate(label.rotation);
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillStyle = label.lineColors?.[i] ?? label.color;
+        ctx.fillText(lines[i]!, 0, startY + i * lineHeight);
       }
+      ctx.restore();
     }
   }
 }

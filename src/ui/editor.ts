@@ -73,9 +73,7 @@ const BACKGROUND: readonly [number, number, number, number] = [0.973, 0.98, 0.98
 export class Editor {
   readonly camera = new Camera();
   tool: Tool = "select";
-  diagramMode: DiagramMode = "none";
-  showDeformed = true;
-  showReactions = true;
+  diagramMode: DiagramMode = "deformed";
   deformationScale = 1;
   /** Model editing/selection is available only in Draw / Edit. */
   readOnly = false;
@@ -187,8 +185,6 @@ export class Editor {
       liveDraw: this.liveDraw,
       results: this.host.getResults(),
       diagramMode: this.diagramMode,
-      showDeformed: this.showDeformed,
-      showReactions: this.showReactions,
       deformationScale: this.deformationScale,
       showLabels: true,
       showLoads: true,
@@ -263,19 +259,17 @@ export class Editor {
       return;
     }
     const project = this.host.getProject();
-    if (this.showReactions) {
-      const reaction = hitReaction(project, results, world, this.camera, 10);
-      if (reaction) {
-        this.setResultSelection({ kind: "reaction", nodeId: reaction.nodeId });
-        return;
-      }
+    const reaction = hitReaction(project, results, world, this.camera, 10);
+    if (reaction) {
+      this.setResultSelection({ kind: "reaction", nodeId: reaction.nodeId });
+      return;
     }
     const member = hitMember(project, world, this.camera, 10);
     if (member) {
       this.setResultSelection({ kind: "member", memberId: member.member.id });
       return;
     }
-    if (this.showDeformed) {
+    if (this.diagramMode === "deformed") {
       const deformed = hitDeformedMember(
         project,
         results,

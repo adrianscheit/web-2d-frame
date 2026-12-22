@@ -2,11 +2,12 @@
  * Pure scene builder: converts the domain model + UI state into renderable
  * primitives (world coordinates). Testable without WebGL.
  */
-import type { Member, Project } from "../core/model/types.ts";
+import type { Member, Project, ProjectOptions } from "../core/model/types.ts";
 import { distributionFactor } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { memberLoadValues } from "../core/model/editing.ts";
+import { computeIndicativeChecks, type MemberCheck } from "../core/checks/indicative.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
 import type { ValidationReport } from "../core/validator/validator.ts";
@@ -15,6 +16,7 @@ import { COLORS, type Color, type Primitive, type TextPrimitive, type Vec2 } fro
 import { arrowPrimitives, rigidRingRadiusPx, supportPrimitives } from "./geometry.ts";
 import { buildGrid } from "./grid.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
+import { formatLength, formatStress } from "../ui/units.ts";
 
 export function memberLabelText(
   member: Member,
@@ -26,12 +28,78 @@ export function memberLabelText(
   return `${material} · ${section}`;
 }
 
+/** Maximum characters per line before a member label is wrapped into multiple lines. */
+export const MEMBER_LABEL_MAX_CHARS = 36;
+
+/** Wrap a single label line on whitespace so long labels become multi-line. */
+export function wrapLabelLine(line: string, maxChars = MEMBER_LABEL_MAX_CHARS): string[] {
+  if (line.length <= maxChars) return [line];
+  const words = line.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    if (!current) {
+      current = word;
+    } else if (current.length + 1 + word.length <= maxChars) {
+      current += ` ${word}`;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length > 0 ? lines : [line];
+}
+
+export interface LabelLine {
+  text: string;
+  color: string;
+}
+
+const LABEL_TEXT_COLOR = "#475569";
+const LABEL_OK_COLOR = "#047857";
+const LABEL_BAD_COLOR = "#b91c1c";
+
+/** Wrap colored label lines, preserving each line's color. */
+function wrapColoredLabelLines(lines: LabelLine[]): LabelLine[] {
+  const wrapped: LabelLine[] = [];
+  for (const line of lines) {
+    for (const part of wrapLabelLine(line.text)) wrapped.push({ text: part, color: line.color });
+  }
+  return wrapped;
+}
+
+/** Result lines appended to a member label in the Indicative Checks diagram mode. */
+export function memberCheckLabelLines(
+  check: MemberCheck,
+  options: ProjectOptions,
+): LabelLine[] {
+  const stressColor = check.stressOk ? LABEL_OK_COLOR : LABEL_BAD_COLOR;
+  const deflectionColor = check.deflectionOk ? LABEL_OK_COLOR : LABEL_BAD_COLOR;
+  const axial = formatStress(check.axialStress, options.stressUnit);
+  const bending = formatStress(check.bendingStress, options.stressUnit);
+  const utilization = `${(check.utilization * 100).toFixed(1)}%`;
+  const deflection = formatLength(check.maxDeflection, options.lengthUnit, 4);
+  const limit = formatLength(check.deflectionLimit, options.lengthUnit, 4);
+  return [
+    { text: `σN ${axial} · σM ${bending}`, color: stressColor },
+    { text: `Util ${utilization} ${check.stressOk ? "✓" : "✕"}`, color: stressColor },
+    {
+      text: `δ ${deflection} ≤ ${limit} (L/250) ${check.deflectionOk ? "✓" : "✕"}`,
+      color: deflectionColor,
+    },
+  ];
+}
+
 export interface MemberLabelLayout {
   /** World-space anchor position (above the member). */
   position: Vec2;
   /** Screen-space rotation in radians (parallel to the member, never upside-down). */
   rotation: number;
 }
+
+/** Screen-space distance between the member and its label anchor (kept close). */
+export const MEMBER_LABEL_OFFSET_PX = 6;
 
 /**
  * Layout for a member label: rotated parallel to the member, offset above it
@@ -50,7 +118,7 @@ export function memberLabelLayout(a: Vec2, b: Vec2, camera: Camera): MemberLabel
 
   // Text local "up" direction after rotation (screen space, +Y down).
   const up = { x: Math.sin(rotation), y: -Math.cos(rotation) };
-  const offsetPx = 12;
+  const offsetPx = MEMBER_LABEL_OFFSET_PX;
   const midScreen = {
     x: (screenA.x + screenB.x) / 2,
     y: (screenA.y + screenB.y) / 2,
@@ -62,7 +130,7 @@ export function memberLabelLayout(a: Vec2, b: Vec2, camera: Camera): MemberLabel
   return { position: camera.screenToWorld(labelScreen), rotation };
 }
 
-export type DiagramMode = "none" | "axial" | "shear" | "moment";
+export type DiagramMode = "deformed" | "axial" | "shear" | "moment" | "checks";
 
 export interface LiveDraw {
   from: Vec2;
@@ -91,8 +159,6 @@ export interface SceneInput {
   liveDraw: LiveDraw | null;
   results: SolverResult | null;
   diagramMode: DiagramMode;
-  showDeformed: boolean;
-  showReactions: boolean;
   deformationScale: number;
   showLabels: boolean;
   showLoads: boolean;
@@ -141,6 +207,14 @@ export function buildScene(input: SceneInput): Primitive[] {
     for (const key of group ?? []) hoveredGroupMembers.add(key.split("|")[0]!);
   }
 
+  // --- indicative checks (for member labels) ------------------------------
+  const checksByMemberId = new Map<string, MemberCheck>();
+  if (input.results && input.diagramMode === "checks") {
+    for (const check of computeIndicativeChecks(project, input.results).members) {
+      checksByMemberId.set(check.memberId, check);
+    }
+  }
+
   // --- members -------------------------------------------------------------
   for (const member of project.members) {
     const a = nodeById.get(member.nodeI);
@@ -169,16 +243,23 @@ export function buildScene(input: SceneInput): Primitive[] {
     primitives.push({ kind: "line", a, b, color, width });
     if (input.showLabels) {
       const labelLayout = memberLabelLayout(a, b, camera);
+      const labelLines: LabelLine[] = [
+        { text: memberLabelText(member, materialById, sectionById), color: LABEL_TEXT_COLOR },
+      ];
+      const check = checksByMemberId.get(member.id);
+      if (check) labelLines.push(...memberCheckLabelLines(check, project.options));
+      const wrappedLines = wrapColoredLabelLines(labelLines);
       primitives.push(
-        text(
-          labelLayout.position,
-          memberLabelText(member, materialById, sectionById),
-          "#475569",
+        text(labelLayout.position, wrappedLines.map((line) => line.text).join("\n"),
+          LABEL_TEXT_COLOR,
           {
             size: 10,
             align: "center",
-            baseline: "middle",
+            // Anchor the bottom edge near the member so long multi-line labels
+            // grow away from it and never overlap the member line.
+            baseline: "bottom",
             rotation: labelLayout.rotation,
+            lineColors: wrappedLines.map((line) => line.color),
           },
         ),
       );
@@ -197,7 +278,7 @@ export function buildScene(input: SceneInput): Primitive[] {
   }
 
   // --- deformed shape ------------------------------------------------------
-  if (input.results && input.showDeformed) {
+  if (input.results && input.diagramMode === "deformed") {
     const dispByNode = new Map(input.results.displacements.map((d) => [d.nodeId, d]));
     const deformedPos = (nodeId: string): Vec2 | null => {
       const node = nodeById.get(nodeId);
@@ -218,7 +299,10 @@ export function buildScene(input: SceneInput): Primitive[] {
   }
 
   // --- diagrams ------------------------------------------------------------
-  if (input.results && input.diagramMode !== "none") {
+  if (
+    input.results &&
+    (input.diagramMode === "axial" || input.diagramMode === "shear" || input.diagramMode === "moment")
+  ) {
     primitives.push(...buildDiagrams(input, nodeById));
   }
 
@@ -237,8 +321,8 @@ export function buildScene(input: SceneInput): Primitive[] {
   // --- loads ---------------------------------------------------------------
   if (input.showLoads) primitives.push(...buildLoads(input, nodeById, memberById));
 
-  // --- reactions -----------------------------------------------------------
-  if (input.results && input.showReactions) primitives.push(...buildReactions(input, nodeById));
+  // --- reactions (always visible with results) ----------------------------
+  if (input.results) primitives.push(...buildReactions(input, nodeById));
 
   // --- rigid connection group arcs ----------------------------------------
   primitives.push(...buildRigidArcs(input, nodeById, dofMap));
@@ -298,7 +382,8 @@ function formatDiagramValue(mode: DiagramMode, value: number): string {
 
 function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: number }>): Primitive[] {
   const { project, camera, results, diagramMode } = input;
-  if (!results || diagramMode === "none") return [];
+  if (!results) return [];
+  if (diagramMode !== "axial" && diagramMode !== "shear" && diagramMode !== "moment") return [];
   const resultById = new Map(results.members.map((m) => [m.memberId, m]));
   const field = diagramMode === "axial" ? "axial" : diagramMode === "shear" ? "shear" : "moment";
   const color =
