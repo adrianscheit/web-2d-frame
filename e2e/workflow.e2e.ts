@@ -175,6 +175,11 @@ test("project options merge display units and solver settings", async ({ page })
   // Solver Settings were removed from the Solver/Results tab.
   await page.locator('[data-tab="results"]').click();
   await expect(page.getByRole("button", { name: /Solver Settings/ })).toHaveCount(0);
+  // Without results, every Diagrams button (and the deformed-shape scale) is disabled.
+  for (const mode of ["axial", "shear", "moment", "checks", "deformed"]) {
+    await expect(page.locator(`[data-diagram="${mode}"]`)).toBeDisabled();
+  }
+  await expect(page.locator('[data-control="deformation-scale"]')).toBeDisabled();
 });
 
 test("opening a solved project jumps straight to the read-only Results view", async ({ page }) => {

@@ -231,17 +231,22 @@ export function renderRibbon(
     attrs: { type: "number", min: "0", step: "1", "data-control": "deformation-scale" },
   });
   scaleInput.value = String(state.deformationScale);
+  // The scale only applies to the deformed shape.
+  scaleInput.disabled = !state.hasResults || state.diagramMode !== "deformed";
   scaleInput.addEventListener("change", () => {
     const value = Number(scaleInput.value);
     if (Number.isFinite(value) && value > 0) callbacks.onDeformationScale(value);
   });
 
-  const diagramButton = (label: string, mode: DiagramMode, tooltip: string) =>
-    button(label, () => callbacks.onDiagramMode(mode), {
+  const diagramButton = (label: string, mode: DiagramMode, tooltip: string) => {
+    const diagramBtn = button(label, () => callbacks.onDiagramMode(mode), {
       class: `btn btn--ribbon${state.diagramMode === mode ? " is-active" : ""}`,
       title: tooltip,
       attrs: { "data-diagram": mode, "aria-pressed": String(state.diagramMode === mode) },
     });
+    diagramBtn.disabled = !state.hasResults;
+    return diagramBtn;
+  };
 
   container.append(
     group(
@@ -257,14 +262,14 @@ export function renderRibbon(
       diagramButton("📊 T", "shear", "Show the shear force diagram."),
       diagramButton("📊 M", "moment", "Show the bending moment diagram."),
       diagramButton(
-        "📈 Deformed Shape",
-        "deformed",
-        "Show the exaggerated deformed shape.",
-      ),
-      diagramButton(
         "✅ Indicative Checks",
         "checks",
         "Show indicative elastic stress and deflection checks on member labels (educational only — NOT a full Eurocode design check).",
+      ),
+      diagramButton(
+        "📈 Deformed Shape",
+        "deformed",
+        "Show the exaggerated deformed shape.",
       ),
       el(
         "label",
