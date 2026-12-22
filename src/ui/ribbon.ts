@@ -305,7 +305,7 @@ export function renderRibbon(
       el("span", {
         class: "ribbon-note",
         text: state.hasResults
-          ? "✅ Results available — reactions are always shown; click reactions or members for details"
+          ? "✅ Results available — click nodes, members or reactions to inspect results and diagrams; drag empty canvas to pan"
           : "No results yet — run the solver",
       }),
     ),

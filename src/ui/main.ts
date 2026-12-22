@@ -8,7 +8,7 @@ import { validateProject } from "../core/validator/validator.ts";
 import { History } from "../core/history.ts";
 import * as editing from "../core/model/editing.ts";
 import type { SolverRequest, SolverResponse } from "../solver/worker.ts";
-import { Editor, type ContextTarget, type EditorHost, type ResultSelection } from "./editor.ts";
+import { Editor, type ContextTarget, type EditorHost } from "./editor.ts";
 import { ContextMenu, type ContextMenuItem } from "./context-menu.ts";
 import { ModalHost, alertDialog, confirmDialog } from "./modal.ts";
 import { renderRibbon, type RibbonCallbacks, type RibbonState, type RibbonTab } from "./ribbon.ts";
@@ -24,15 +24,7 @@ import { openMaterialsDialog, openSectionsDialog } from "./library-dialog.ts";
 import { openQuantitiesDialog } from "./quantities-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
 import { downloadText, pickTextFile, projectFilename, solvedFilename } from "./io.ts";
-import { el } from "./dom.ts";
-import {
-  formatForce,
-  formatLength,
-  formatMoment,
-  lengthUnitLabel,
-  forceUnitLabel,
-  stressUnitLabel,
-} from "./units.ts";
+import { lengthUnitLabel, forceUnitLabel, stressUnitLabel } from "./units.ts";
 
 declare global {
   interface Window {
@@ -49,7 +41,6 @@ const ribbonPanel = document.getElementById("ribbon-panel") as HTMLElement;
 const workerStatus = document.getElementById("worker-status") as HTMLElement;
 const statusBar = document.getElementById("status-bar") as HTMLElement;
 const propertiesPanel = document.getElementById("properties-panel") as HTMLElement;
-const resultInfoPanel = document.getElementById("result-info") as HTMLElement;
 const modalRoot = document.getElementById("modal-root") as HTMLElement;
 
 const modalHost = new ModalHost(modalRoot);
@@ -186,85 +177,19 @@ function refreshRibbon(): void {
 }
 
 function refreshProperties(): void {
-  // Properties only exist in Draw / Edit and only while a node or member is selected.
+  // The properties panel is visible on every tab whenever a node or member is
+  // selected; it is hidden when nothing is selected.
   const hasSelection =
     (editor.selectedNodeId !== null && project.nodes.some((n) => n.id === editor.selectedNodeId)) ||
     (editor.selectedMemberId !== null &&
       project.members.some((m) => m.id === editor.selectedMemberId));
-  const visible = activeTab === "draw" && hasSelection;
-  propertiesPanel.style.display = visible ? "flex" : "none";
-  if (!visible) return;
+  propertiesPanel.style.display = hasSelection ? "flex" : "none";
+  if (!hasSelection) {
+    propertiesPanel.replaceChildren();
+    propertiesPanel.classList.remove("properties-panel--selected");
+    return;
+  }
   renderPropertiesPanel(propertiesPanel, propertiesContext);
-}
-
-function resultRow(label: string, value: string): HTMLElement {
-  return el(
-    "div",
-    { class: "result-info__row" },
-    el("span", { class: "result-info__label", text: label }),
-    el("span", { class: "result-info__value", text: value }),
-  );
-}
-
-function renderResultInfo(): void {
-  const selection: ResultSelection | null = editor.resultSelection;
-  const results = project.results;
-  if (activeTab !== "results" || !selection || !results) {
-    resultInfoPanel.hidden = true;
-    resultInfoPanel.replaceChildren();
-    return;
-  }
-  const forceUnit = project.options.units.forceUnit;
-  const lengthUnit = project.options.units.lengthUnit;
-  if (selection.kind === "member") {
-    const member = project.members.find((m) => m.id === selection.memberId);
-    const memberResult = results.members.find((m) => m.memberId === selection.memberId);
-    if (!member || !memberResult) {
-      resultInfoPanel.hidden = true;
-      resultInfoPanel.replaceChildren();
-      return;
-    }
-    const maxDeflection = memberResult.displacement?.reduce(
-      (max, point) => Math.max(max, Math.hypot(point.ux, point.uy)),
-      0,
-    );
-    resultInfoPanel.hidden = false;
-    resultInfoPanel.replaceChildren(
-      el("div", { class: "result-info__title", text: "Member result" }),
-      resultRow("Length", formatLength(memberResult.length, lengthUnit)),
-      resultRow("Max |N|", formatForce(memberResult.maxAbsAxial, forceUnit)),
-      resultRow("Max |T|", formatForce(memberResult.maxAbsShear, forceUnit)),
-      resultRow("Max |M|", formatMoment(memberResult.maxAbsMoment, forceUnit)),
-      ...(maxDeflection !== undefined
-        ? [resultRow("Max |δ|", formatLength(maxDeflection, lengthUnit, 4))]
-        : []),
-    );
-    return;
-  }
-  const reaction = results.reactions.find((r) => r.nodeId === selection.nodeId);
-  const displacement = results.displacements.find((d) => d.nodeId === selection.nodeId);
-  if (!reaction && !displacement) {
-    resultInfoPanel.hidden = true;
-    resultInfoPanel.replaceChildren();
-    return;
-  }
-  const rows: HTMLElement[] = [el("div", { class: "result-info__title", text: "Node reaction / displacement" })];
-  if (reaction) {
-    rows.push(
-      resultRow("Fx", formatForce(reaction.fx, forceUnit)),
-      resultRow("Fy", formatForce(reaction.fy, forceUnit)),
-      resultRow("Mz", formatMoment(reaction.mz, forceUnit)),
-    );
-  }
-  if (displacement) {
-    rows.push(
-      resultRow("Ux", formatLength(displacement.ux, lengthUnit, 4)),
-      resultRow("Uy", formatLength(displacement.uy, lengthUnit, 4)),
-      resultRow("Rz", `${((displacement.rz * 180) / Math.PI).toFixed(3)}°`),
-    );
-  }
-  resultInfoPanel.hidden = false;
-  resultInfoPanel.replaceChildren(...rows);
 }
 
 function refresh(): void {
@@ -274,25 +199,20 @@ function refresh(): void {
   updateStatusBar();
   refreshRibbon();
   refreshProperties();
-  renderResultInfo();
 }
 
 function setActiveTab(tab: RibbonTab): void {
-  const previousTab = activeTab;
   activeTab = tab;
   for (const button of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
     const active = button.dataset.tab === tab;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-selected", String(active));
   }
-  if (tab !== "draw") {
-    // Pan is the default (and only editing-neutral) operation outside Draw / Edit.
-    editor.setSelection(null, null);
-    editor.setTool("pan");
-  } else if (previousTab !== "draw") {
+  // Selection is preserved across tabs; only editing tools are dropped when
+  // leaving Draw / Edit so the default click-select / drag-pan behavior applies.
+  if (tab !== "draw" && editor.tool !== "select") {
     editor.setTool("select");
   }
-  if (tab !== "results") editor.clearResultSelection();
   refresh();
 }
 
@@ -325,7 +245,6 @@ async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
       return false;
     }
     delete project.results;
-    editor.clearResultSelection();
   }
   history.push(before);
   fn(project);
@@ -351,9 +270,9 @@ async function commitNodeMove(nodeId: string, original: { x: number; y: number }
       return;
     }
     delete project.results;
-    editor.clearResultSelection();
-    if (activeTab === "results") setActiveTab("draw");
   }
+  // Moving a node is a model edit: return to Draw / Edit from read-only tabs.
+  if (activeTab !== "draw") setActiveTab("draw");
   // Nodes at the same position are merged automatically.
   editing.mergeCoincidentNodes(project);
   history.push(before);
@@ -603,9 +522,6 @@ const editorHost: EditorHost = {
     else setStatus("");
     refreshProperties();
   },
-  onResultSelectionChanged: () => {
-    renderResultInfo();
-  },
   onToolChanged: () => {
     refreshRibbon();
   },
@@ -625,6 +541,12 @@ const editorHost: EditorHost = {
 const propertiesContext: PropertiesContext = {
   get project() {
     return project;
+  },
+  get results() {
+    return project.results ?? null;
+  },
+  get readOnly() {
+    return activeTab !== "draw";
   },
   get selectedNodeId() {
     return editor.selectedNodeId;
@@ -815,7 +737,6 @@ async function projectOptions(): Promise<void> {
       return;
     }
     delete project.results;
-    editor.clearResultSelection();
     if (activeTab === "results") setActiveTab("draw");
   }
   history.push(before);
@@ -931,7 +852,6 @@ async function runSolver(): Promise<void> {
     const result = await solveInWorker(project, (value, stage) => progress.update(value, stage));
     progress.close();
     project.results = result;
-    editor.clearResultSelection();
     editor.deformationScale = computeDeformationScale(project, result);
     editor.diagramMode = "deformed";
     setActiveTab("results");

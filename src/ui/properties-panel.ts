@@ -1,7 +1,8 @@
 /**
- * Side properties panel (left side, Draw / Edit tab only). Only two things are
- * selectable: a node (which owns its support and nodal load properties) and a
- * member (which owns its load model). No technical ids are shown.
+ * Side properties panel. Visible on every ribbon tab whenever a node or member
+ * is selected; hidden when nothing is selected. Shows editable model properties
+ * in Draw / Edit (read-only elsewhere) and, when results exist, a results
+ * section with member diagrams or node reaction/displacement data on top.
  */
 import type {
   Material,
@@ -13,6 +14,8 @@ import type {
   SupportKind,
 } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
+import type { SolverResult } from "../core/model/results.ts";
+import { computeIndicativeChecks } from "../core/checks/indicative.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
@@ -25,10 +28,18 @@ import {
 import { button, el, field, numberInput, select } from "./dom.ts";
 import { MEMBER_LOAD_DISTRIBUTION_OPTIONS } from "./load-distributions.ts";
 import {
+  memberDiagramPoints,
+  renderDiagramSvg,
+  type ResultDiagramKind,
+} from "./result-diagrams.ts";
+import {
   distributedUnitLabel,
   forceUnitLabel,
+  formatForce,
   formatLength,
   formatMass,
+  formatMoment,
+  formatStress,
   fromDisplayDistributed,
   fromDisplayForce,
   fromDisplayLength,
@@ -49,6 +60,9 @@ export interface NodalLoadValues {
 
 export interface PropertiesContext {
   project: Project;
+  results: SolverResult | null;
+  /** True outside Draw / Edit: properties are shown read-only. */
+  readOnly: boolean;
   selectedNodeId: string | null;
   selectedMemberId: string | null;
   onMemberMaterial(memberId: string, materialId: string): void;
@@ -140,8 +154,237 @@ function supportKindSelect(
   );
 }
 
+function propsRow(label: string, value: string, valueAttrs: Record<string, string> = {}): HTMLElement {
+  return el(
+    "div",
+    { class: "props-row" },
+    el("span", { class: "props-label", text: label }),
+    el("span", { class: "props-value", text: value, attrs: valueAttrs }),
+  );
+}
+
+function passBadge(ok: boolean): HTMLElement {
+  return el("span", {
+    class: `result-check ${ok ? "result-check--ok" : "result-check--bad"}`,
+    text: ok ? "✓ OK" : "✕ FAIL",
+  });
+}
+
+function renderMemberResultsSection(
+  container: HTMLElement,
+  ctx: PropertiesContext,
+  member: Member,
+  results: SolverResult,
+): void {
+  const memberResult = results.members.find((m) => m.memberId === member.id);
+  if (!memberResult) return;
+  const { forceUnit, lengthUnit, stressUnit } = ctx.project.options.units;
+  const maxDeflection = memberResult.displacement?.reduce(
+    (max, point) => Math.max(max, Math.hypot(point.ux, point.uy)),
+    0,
+  );
+
+  const section = el("div", {
+    class: "result-section result-section--member",
+    attrs: { "data-result-section": "member" },
+  });
+  section.append(el("h3", { class: "props-section-title", text: "Result · Member" }));
+  section.append(
+    propsRow("Length", formatLength(memberResult.length, lengthUnit)),
+    propsRow("Max |N|", formatForce(memberResult.maxAbsAxial, forceUnit)),
+    propsRow("Max |T|", formatForce(memberResult.maxAbsShear, forceUnit)),
+    propsRow("Max |M|", formatMoment(memberResult.maxAbsMoment, forceUnit)),
+  );
+  if (maxDeflection !== undefined) {
+    section.append(propsRow("Max |δ|", formatLength(maxDeflection, lengthUnit, 4)));
+  }
+
+  // Local end forces [N_i, V_i, M_i, N_j, V_j, M_j] in SI.
+  if (memberResult.endForces.length === 6) {
+    const ef = memberResult.endForces;
+    section.append(el("h3", { class: "props-section-title", text: "End forces (I → J)" }));
+    section.append(
+      propsRow("N_I / N_J", `${formatForce(ef[0]!, forceUnit)} / ${formatForce(ef[3]!, forceUnit)}`),
+      propsRow("V_I / V_J", `${formatForce(ef[1]!, forceUnit)} / ${formatForce(ef[4]!, forceUnit)}`),
+      propsRow("M_I / M_J", `${formatMoment(ef[2]!, forceUnit)} / ${formatMoment(ef[5]!, forceUnit)}`),
+    );
+  }
+
+  // Indicative checks (educational only, same numbers as the canvas labels).
+  const check = computeIndicativeChecks(ctx.project, results).members.find(
+    (item) => item.memberId === member.id,
+  );
+  if (check) {
+    section.append(
+      el("h3", { class: "props-section-title", text: "Indicative checks" }),
+      propsRow("σN", formatStress(check.axialStress, stressUnit)),
+      propsRow("σM", formatStress(check.bendingStress, stressUnit)),
+      propsRow("Utilization", `${(check.utilization * 100).toFixed(1)} %`),
+      el(
+        "div",
+        { class: "props-row" },
+        el("span", { class: "props-label", text: "Stress" }),
+        passBadge(check.stressOk),
+      ),
+      propsRow(
+        "δ / limit",
+        `${formatLength(check.maxDeflection, lengthUnit, 4)} ≤ ${formatLength(check.deflectionLimit, lengthUnit, 4)}`,
+      ),
+      el(
+        "div",
+        { class: "props-row" },
+        el("span", { class: "props-label", text: "Deflection (L/250)" }),
+        passBadge(check.deflectionOk),
+      ),
+    );
+  }
+
+  // Full member diagrams (all four responses, independent of canvas diagram mode).
+  section.append(
+    el("h3", { class: "props-section-title", text: "Diagrams" }),
+    el("p", {
+      class: "props-note",
+      text: "Sampled along the member from node I to node J.",
+    }),
+  );
+  const diagrams: {
+    kind: ResultDiagramKind;
+    title: string;
+    formatValue: (v: number) => string;
+  }[] = [
+    { kind: "axial", title: "Axial N", formatValue: (v) => formatForce(v, forceUnit) },
+    { kind: "shear", title: "Shear T", formatValue: (v) => formatForce(v, forceUnit) },
+    { kind: "moment", title: "Moment M", formatValue: (v) => formatMoment(v, forceUnit) },
+    {
+      kind: "displacement",
+      title: "Displacement δ",
+      formatValue: (v) => formatLength(v, lengthUnit, 4),
+    },
+  ];
+  for (const diagram of diagrams) {
+    const points = memberDiagramPoints(diagram.kind, memberResult);
+    const wrapper = el("div", {
+      class: "result-diagram",
+      attrs: { "data-result-diagram-block": diagram.kind },
+    });
+    wrapper.append(
+      el("div", { class: "result-diagram__header" }, el("span", { text: diagram.title })),
+      renderDiagramSvg(diagram.title, diagram.kind, points, {
+        formatValue: diagram.formatValue,
+        width: 220,
+        height: 64,
+      }),
+    );
+    section.append(wrapper);
+  }
+  container.append(section);
+}
+
+function renderNodeResultsSection(
+  container: HTMLElement,
+  ctx: PropertiesContext,
+  node: Node,
+  results: SolverResult,
+): boolean {
+  const reaction = results.reactions.find((r) => r.nodeId === node.id);
+  const displacement = results.displacements.find((d) => d.nodeId === node.id);
+  if (!reaction && !displacement) return false;
+  const { forceUnit, lengthUnit } = ctx.project.options.units;
+  const section = el("div", {
+    class: "result-section result-section--node",
+    attrs: { "data-result-section": "node" },
+  });
+  section.append(el("h3", { class: "props-section-title", text: "Result · Node" }));
+
+  if (reaction) {
+    section.append(
+      el("h3", { class: "props-section-title", text: "Reaction" }),
+      propsRow("Fx", formatForce(reaction.fx, forceUnit)),
+      propsRow("Fy", formatForce(reaction.fy, forceUnit)),
+      propsRow("Mz", formatMoment(reaction.mz, forceUnit)),
+    );
+  } else {
+    section.append(el("p", { class: "props-note", text: "No support reaction at this node." }));
+  }
+  if (displacement) {
+    section.append(
+      el("h3", { class: "props-section-title", text: "Displacement" }),
+      propsRow("Ux", formatLength(displacement.ux, lengthUnit, 4)),
+      propsRow("Uy", formatLength(displacement.uy, lengthUnit, 4)),
+      propsRow("Rz", `${((displacement.rz * 180) / Math.PI).toFixed(3)}°`),
+    );
+  }
+
+  // Member-end forces at this node: useful for tracing force flow at joints.
+  const incident = incidentMembers(ctx.project, node.id);
+  const memberResultById = new Map(results.members.map((m) => [m.memberId, m] as const));
+  const rows: HTMLElement[] = [];
+  for (const member of incident) {
+    const mr = memberResultById.get(member.id);
+    if (!mr || mr.endForces.length !== 6) continue;
+    const atI = member.nodeI === node.id;
+    const offset = atI ? 0 : 3;
+    const condition = atI ? "I" : "J";
+    const detail = `N ${formatForce(mr.endForces[offset]!, forceUnit)} · V ${formatForce(mr.endForces[offset + 1]!, forceUnit)} · M ${formatMoment(mr.endForces[offset + 2]!, forceUnit)}`;
+    rows.push(
+      el(
+        "div",
+        { class: "props-member-row", attrs: { "data-connected-member-result": member.id } },
+        el("span", { class: "props-label", text: `Member end ${condition}` }),
+        el("span", { class: "props-value", text: detail }),
+      ),
+    );
+  }
+  if (rows.length > 0) {
+    section.append(
+      el("h3", { class: "props-section-title", text: "Connected member end forces" }),
+      el("p", { class: "props-note", text: "At this node: local end forces N · V · M." }),
+      el("div", { class: "props-member-list" }, ...rows),
+    );
+  }
+  container.append(section);
+  return true;
+}
+
 function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, member: Member): void {
   container.classList.add("properties-panel--selected");
+  const nodeI = ctx.project.nodes.find((n) => n.id === member.nodeI);
+  const nodeJ = ctx.project.nodes.find((n) => n.id === member.nodeJ);
+  const length = nodeI && nodeJ ? Math.hypot(nodeJ.x - nodeI.x, nodeJ.y - nodeI.y) : 0;
+  const material = mergeMaterials(ctx.project.materials).find((m) => m.id === member.materialId);
+  const section = mergeSectionTypes(ctx.project.sectionTypes).find(
+    (s) => s.id === member.sectionTypeId,
+  );
+  // SI: kg = density (kg/m³) × area (m²) × length (m).
+  const mass = material && section ? material.density * section.A * length : null;
+  const forceUnit = ctx.project.options.units.forceUnit;
+
+  if (ctx.readOnly) {
+    const load = memberLoadValues(member.load);
+    const distributionLabel = load
+      ? (MEMBER_LOAD_DISTRIBUTION_OPTIONS.find((o) => o.value === load.distribution)?.label ??
+        load.distribution)
+      : "";
+    container.append(header("Properties", "Selected: Member", true));
+    if (ctx.results) renderMemberResultsSection(container, ctx, member, ctx.results);
+    container.append(
+      propsRow("Material", material?.name ?? "—"),
+      propsRow("Section", section?.name ?? "—"),
+      propsRow("Length", formatLength(length, ctx.project.options.units.lengthUnit)),
+      propsRow("Mass", mass === null ? "—" : formatMass(mass), { "data-prop": "member-mass" }),
+    );
+    container.append(
+      el("h3", { class: "props-section-title", text: "Member load" }),
+      load && load.magnitude !== 0
+        ? propsRow(
+            "Load",
+            `${formatForce(load.magnitude, forceUnit)}/m @ ${load.angle.toFixed(2)}° · ${distributionLabel}`,
+          )
+        : el("p", { class: "props-note", text: "No member load." }),
+    );
+    return;
+  }
+
   const matSelect = materialSelect(
     ctx.project,
     member.materialId,
@@ -154,22 +397,12 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
     (id) => ctx.onMemberSection(member.id, id),
     "member-section",
   );
-  const nodeI = ctx.project.nodes.find((n) => n.id === member.nodeI);
-  const nodeJ = ctx.project.nodes.find((n) => n.id === member.nodeJ);
-  const length = nodeI && nodeJ ? Math.hypot(nodeJ.x - nodeI.x, nodeJ.y - nodeI.y) : 0;
-  const material = mergeMaterials(ctx.project.materials).find((m) => m.id === member.materialId);
-  const section = mergeSectionTypes(ctx.project.sectionTypes).find(
-    (s) => s.id === member.sectionTypeId,
-  );
-  // SI: kg = density (kg/m³) × area (m²) × length (m).
-  const mass = material && section ? material.density * section.A * length : null;
 
   const current = memberLoadValues(member.load) ?? {
     magnitude: 0,
     angle: DEFAULT_LOAD_ANGLE_DEG,
     distribution: "uniform" as MemberLoadDistribution,
   };
-  const forceUnit = ctx.project.options.units.forceUnit;
   const magInput = numberInput(toDisplayDistributed(current.magnitude, forceUnit), {
     "data-prop": "member-load-magnitude",
   });
@@ -190,8 +423,9 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
   magInput.addEventListener("change", applyLoad);
   angleInput.addEventListener("change", applyLoad);
 
+  container.append(header("Properties", "Selected: Member", true));
+  if (ctx.results) renderMemberResultsSection(container, ctx, member, ctx.results);
   container.append(
-    header("Properties", "Selected: Member", true),
     field("Material", matSelect),
     field("Section", secSelect),
     el(
@@ -281,19 +515,29 @@ function renderConnectedMembersSection(
     const info = describeMemberAtNode(project, node, member, materials, sections);
     if (!info) continue;
     const angleText = info.angle.toFixed(2);
-    const angleInput = numberInput(Number(angleText), {
-      "data-prop": "connected-member-angle",
-    });
-    angleInput.addEventListener("change", () => {
-      const value = Number(angleInput.value);
-      if (Number.isFinite(value)) ctx.onMemberAngleAtNode(node.id, member.id, value);
-    });
+    let angleControl: HTMLElement;
+    if (ctx.readOnly) {
+      angleControl = el("span", {
+        class: "props-value",
+        text: angleText,
+        attrs: { "data-prop": "connected-member-angle" },
+      });
+    } else {
+      const angleInput = numberInput(Number(angleText), {
+        "data-prop": "connected-member-angle",
+      });
+      angleInput.addEventListener("change", () => {
+        const value = Number(angleInput.value);
+        if (Number.isFinite(value)) ctx.onMemberAngleAtNode(node.id, member.id, value);
+      });
+      angleControl = angleInput;
+    }
     const row = el(
       "div",
       { class: "props-member-row", attrs: { "data-connected-member": member.id } },
       el("span", { class: "props-label", text: info.description }),
       el("span", { class: "props-label", text: "∠ (°)" }),
-      angleInput,
+      angleControl,
     );
     list.append(row);
   }
@@ -368,7 +612,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
           attrs: { "data-prop": "rigid-group-angle" },
         }),
       );
-      if (group.length > 1) {
+      if (group.length > 1 && !ctx.readOnly) {
         row.append(
           button(
             "➖",
@@ -384,7 +628,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
       item.append(row);
     }
     const available = incidentMembers(project, node.id).filter((m) => !group.includes(m.id));
-    if (available.length > 0) {
+    if (available.length > 0 && !ctx.readOnly) {
       const addSelect = select(
         [
           { value: "", label: "➕ Add member end to this group…" },
@@ -417,7 +661,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
   const nonRigidIds = incident.map((m) => m.id).filter((id) => !rigidMemberIds.has(id));
   const hasRigidGroup = groups.length > 0;
   const allConnected = groups.length === 1 && groups[0]!.group.length === incidentCount;
-  if (hasRigidGroup || incidentCount >= 2) {
+  if (!ctx.readOnly && (hasRigidGroup || incidentCount >= 2)) {
     const actions = el("div", { class: "props-actions" });
     if (nonRigidIds.length >= 2) {
       actions.append(
@@ -456,6 +700,35 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
   container.classList.add("properties-panel--selected");
   const unit = ctx.project.options.units.lengthUnit;
   const forceUnit = ctx.project.options.units.forceUnit;
+  if (ctx.readOnly) {
+    const supportLabel = node.support
+      ? node.support.charAt(0).toUpperCase() + node.support.slice(1)
+      : "None";
+    const nodal = node.load;
+    const magnitude = nodal ? Math.hypot(nodal.fx, nodal.fy) : 0;
+    const angleDeg =
+      nodal && magnitude > 0 ? directionToAngle(nodal.fx, nodal.fy) : DEFAULT_LOAD_ANGLE_DEG;
+    container.append(header("Properties", "Selected: Node", true));
+    if (ctx.results) renderNodeResultsSection(container, ctx, node, ctx.results);
+    container.append(
+      propsRow(`X (${lengthUnitLabel(unit)})`, toDisplayLength(node.x, unit).toFixed(3)),
+      propsRow(`Y (${lengthUnitLabel(unit)})`, toDisplayLength(node.y, unit).toFixed(3)),
+      propsRow("Support", supportLabel),
+    );
+    renderConnectedMembersSection(container, ctx, node);
+    container.append(el("h3", { class: "props-section-title", text: "Nodal load" }));
+    if (nodal && (magnitude !== 0 || nodal.mz !== 0)) {
+      container.append(
+        propsRow("Force", formatForce(magnitude, forceUnit)),
+        propsRow("Angle (°)", angleDeg.toFixed(2)),
+        propsRow(`Mz`, formatMoment(nodal.mz, forceUnit)),
+      );
+    } else {
+      container.append(el("p", { class: "props-note", text: "No nodal load." }));
+    }
+    renderRigidGroupsSection(container, ctx, node);
+    return;
+  }
   const xInput = numberInput(toDisplayLength(node.x, unit), { "data-prop": "node-x" });
   const yInput = numberInput(toDisplayLength(node.y, unit), { "data-prop": "node-y" });
   const applyCoordinates = () => {
@@ -499,8 +772,9 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
   angleInput.addEventListener("change", applyLoad);
   mzInput.addEventListener("change", applyLoad);
 
+  container.append(header("Properties", "Selected: Node", true));
+  if (ctx.results) renderNodeResultsSection(container, ctx, node, ctx.results);
   container.append(
-    header("Properties", "Selected: Node", true),
     field(`X (${lengthUnitLabel(unit)})`, xInput),
     field(`Y (${lengthUnitLabel(unit)})`, yInput),
     field("Support", supportKind),

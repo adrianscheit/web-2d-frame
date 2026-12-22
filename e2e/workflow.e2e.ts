@@ -127,14 +127,41 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await page.locator('[data-diagram="moment"]').click();
   await expect(page.locator('[data-diagram="moment"]')).toHaveAttribute("aria-pressed", "true");
 
-  // Results are selectable for extra info, while model properties stay hidden.
+  // Nothing selected yet → properties panel is hidden; clicking a member in
+  // Results selects it and shows its results + diagrams at the top of the panel.
   await expect(page.locator("#properties-panel")).toBeHidden();
   const resultBox = await page.locator("#viewport").boundingBox();
   if (!resultBox) throw new Error("Canvas has no bounding box");
   await page.mouse.click(resultBox.x + resultBox.width / 2, resultBox.y + resultBox.height / 2);
-  await expect(page.locator("#result-info")).toBeVisible();
-  await expect(page.locator("#result-info")).toContainText("Member result");
-  await expect(page.locator("#result-info")).toContainText(/Max \|M\|/);
+  const resultPanel = page.locator("#properties-panel");
+  await expect(resultPanel).toBeVisible();
+  await expect(resultPanel).toContainText("Selected: Member");
+  await expect(resultPanel.locator('[data-result-section="member"]')).toBeVisible();
+  await expect(resultPanel).toContainText("Result · Member");
+  await expect(resultPanel).toContainText(/Max \|M\|/);
+  for (const diagram of ["axial", "shear", "moment", "displacement"]) {
+    await expect(resultPanel.locator(`svg[data-result-diagram="${diagram}"]`)).toBeVisible();
+  }
+  // Selecting a node shows its reaction/displacement results and end forces.
+  // The post-solve Zoom Fit uses 15% padding on each side; the member spans 4 m.
+  const fitScale = Math.min((resultBox.width * 0.7) / 4, resultBox.height * 0.7);
+  const rightNodeX = resultBox.x + resultBox.width / 2 + 2 * fitScale;
+  await page.mouse.click(rightNodeX, resultBox.y + resultBox.height / 2);
+  await expect(resultPanel).toContainText("Selected: Node");
+  await expect(resultPanel.locator('[data-result-section="node"]')).toBeVisible();
+  await expect(resultPanel).toContainText("Result · Node");
+  await expect(resultPanel).toContainText("Connected member end forces");
+
+  // Dragging a node moves it (in Results this asks before clearing results).
+  const midY = resultBox.y + resultBox.height / 2;
+  await page.mouse.move(rightNodeX, midY);
+  await page.mouse.down();
+  await page.mouse.move(rightNodeX - 30, midY, { steps: 4 });
+  await page.mouse.up();
+  const moveConfirm = page.locator(".modal");
+  await expect(moveConfirm).toContainText(/Clear results/i);
+  await moveConfirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(moveConfirm).toBeHidden();
 
   // Indicative Checks is a diagram option printed on member labels (no dialog/table).
   await page.locator('[data-diagram="checks"]').click();
@@ -315,8 +342,8 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(ribbon).not.toContainText("🎯 Zoom Fit");
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("title", /draw/i);
 
-  // Properties panel only appears in Draw / Edit while something is selected;
-  // grid jump and Zoom Fit live in the viewport corner.
+  // Properties panel appears on every tab while something is selected (and is
+  // hidden with no selection); grid jump and Zoom Fit live in the viewport corner.
   await expect(page.locator("#grid-jump")).toContainText(/Grid:/);
   await expect(page.locator("#zoom-fit")).toBeVisible();
   await expect(page.locator("#properties-panel")).toBeHidden();
@@ -541,7 +568,7 @@ test("Support tool places supports on existing nodes and creates new nodes on em
   await expect(page.locator("#status-bar")).toContainText("3 nodes · 1 members · 2 supports");
 });
 
-test("Delete tool deletes immediately and selection is limited to Draw/Edit", async ({ page }) => {
+test("Delete tool deletes immediately and selection works on every tab", async ({ page }) => {
   await page.goto("/");
   await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
@@ -563,14 +590,16 @@ test("Delete tool deletes immediately and selection is limited to Draw/Edit", as
   await drawMember();
   await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
 
-  // Nodes/members cannot be selected in the File tab.
+  // Selection and the properties panel (read-only) work on every tab.
   await page.keyboard.press("Escape");
   await page.mouse.click(cx, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
   await page.locator('[data-tab="file"]').click();
-  await expect(page.locator("#viewport")).toHaveCSS("cursor", "grab");
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
   await page.mouse.click(cx, cy);
-  await expect(panel).toBeHidden();
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
 
   // Delete with a selection removes it immediately and does not activate Delete mode.
   await page.locator('[data-tab="draw"]').click();
