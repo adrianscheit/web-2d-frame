@@ -9,7 +9,7 @@ export function rigidRingRadiusPx(groupIndex: number, basePx = RIGID_RING_BASE_P
   return basePx + Math.max(0, groupIndex) * stepPx;
 }
 
-export function distance(a: Vec2, b: Vec2): number {
+function distance(a: Vec2, b: Vec2): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
@@ -23,40 +23,8 @@ export function distPointToSegment(p: Vec2, a: Vec2, b: Vec2): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-export function angleOf(from: Vec2, to: Vec2): number {
+function angleOf(from: Vec2, to: Vec2): number {
   return Math.atan2(to.y - from.y, to.x - from.x);
-}
-
-/** Normalize an angle to (-π, π]. */
-export function normalizeAngle(angle: number): number {
-  let a = angle % (Math.PI * 2);
-  if (a > Math.PI) a -= Math.PI * 2;
-  if (a <= -Math.PI) a += Math.PI * 2;
-  return a;
-}
-
-export interface ArcRange {
-  startAngle: number;
-  endAngle: number;
-}
-
-/**
- * Arcs visually joining the member directions of one rigid group.
- * `angles` are directions from the node to the other end of each member.
- */
-export function rigidGroupArcs(angles: readonly number[]): ArcRange[] {
-  if (angles.length < 2) return [];
-  if (angles.length === 2) {
-    const a = angles[0]!;
-    const diff = normalizeAngle(angles[1]! - a);
-    return [{ startAngle: a, endAngle: a + diff }];
-  }
-  const sorted = [...angles].sort((x, y) => x - y);
-  const arcs: ArcRange[] = [];
-  for (let i = 0; i < sorted.length - 1; i++) {
-    arcs.push({ startAngle: sorted[i]!, endAngle: sorted[i + 1]! });
-  }
-  return arcs;
 }
 
 export function arrowPrimitives(

@@ -1,7 +1,7 @@
 /** Standard application dialogs (project options, progress). */
 import type { Project, SolverSettings } from "../core/model/types.ts";
 import { checkbox, el, field, modalActions, numberInput, select, textInput } from "./dom.ts";
-import { alertDialog, confirmDialog, type ModalHost } from "./modal.ts";
+import { alertDialog, type ModalHost } from "./modal.ts";
 
 /** Project Options: display units (presentation only) and solver settings. */
 export function openProjectOptions(host: ModalHost, project: Project): Promise<boolean> {
@@ -135,5 +135,3 @@ export function openSaveSolvedPrompt(host: ModalHost, defaultName: string): Prom
     const handle = host.open({ title: "💾 Save Solved Project", content, onClose: () => resolve(result) });
   });
 }
-
-export { confirmDialog, alertDialog };

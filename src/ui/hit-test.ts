@@ -1,9 +1,10 @@
 /** Hit testing in world coordinates (nodes, members, supports, loads, arcs). */
-import type { Node, Project, SupportKind } from "../core/model/types.ts";
+import { distributionFactor, type Node, type Project, type SupportKind } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import {
   findMemberNear,
   findNodeNear,
+  memberLoadValues,
   projectPointOnSegment,
   type MemberHit,
   type Point,
@@ -12,7 +13,7 @@ import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
 import { distPointToSegment, rigidRingRadiusPx } from "../renderer/geometry.ts";
-import { memberLabelLayout, memberLabelText, memberLoadParams } from "../renderer/scene.ts";
+import { memberLabelLayout, memberLabelText } from "../renderer/scene.ts";
 import type { Camera } from "../renderer/camera.ts";
 
 export interface RigidArcHit {
@@ -41,7 +42,7 @@ export function hitMember(project: Project, point: Point, camera: Camera, tolera
     const labelLayout = memberLabelLayout(a, b, camera);
     const labelWorld = labelLayout.position;
     const labelScreen = camera.worldToScreen(labelWorld);
-    const text = memberLabelText(project, member, materialById, sectionById);
+    const text = memberLabelText(member, materialById, sectionById);
     const halfWidth = Math.max(24, text.length * 3.3);
     // Transform the screen delta into the rotated label's local axes.
     const dxRaw = screenPoint.x - labelScreen.x;
@@ -200,7 +201,9 @@ export function hitLoad(
       const a = nodeById.get(member.nodeI);
       const b = nodeById.get(member.nodeJ);
       if (!a || !b) continue;
-      const { magnitude, angleDeg, distribution } = memberLoadParams(load);
+      const values = memberLoadValues(load);
+      if (!values) continue;
+      const { magnitude, angle: angleDeg, distribution } = values;
       if (magnitude === 0) continue;
       const rad = (angleDeg * Math.PI) / 180;
       const dir = { x: Math.cos(rad), y: Math.sin(rad) };
@@ -210,8 +213,7 @@ export function hitLoad(
       for (let i = 0; i <= samples; i++) {
         const t = i / samples;
         const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-        const factor =
-          distribution === "linear" ? 1 - t : distribution === "triangular" ? t : 1;
+        const factor = distributionFactor(distribution, t);
         base.push(p);
         tail.push({ x: p.x - dir.x * offset * factor, y: p.y - dir.y * offset * factor });
       }
@@ -223,8 +225,7 @@ export function hitLoad(
       }
       for (let i = 0; i < 5; i++) {
         const t = (i + 0.5) / 5;
-        const factor =
-          distribution === "linear" ? 1 - t : distribution === "triangular" ? t : 1;
+        const factor = distributionFactor(distribution, t);
         if (factor <= 1e-6) continue;
         const basePt = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
         const from = {

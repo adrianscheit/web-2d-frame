@@ -5,6 +5,7 @@
  * into local axial/transverse components and converted to the consistent
  * 6-DOF nodal load vector for an Euler–Bernoulli frame element.
  */
+import { distributionFactor, type MemberLoadDistribution } from "../core/model/types.ts";
 
 /** Decompose a global-Y uniform load into local (axial, transverse) components. */
 export function udlLocalComponents(
@@ -36,17 +37,8 @@ export function selfWeightQy(density: number, area: number, g: number): number {
   return -density * area * g;
 }
 
-export type LoadDistribution = "uniform" | "linear" | "triangular";
-
-/** Distribution shape factor along t ∈ [0, 1] from I to J. */
-export function distributionFactor(distribution: LoadDistribution, t: number): number {
-  if (distribution === "linear") return 1 - t;
-  if (distribution === "triangular") return t;
-  return 1;
-}
-
 /** Mean shape factor used for approximate diagram totals. */
-export function distributionAverage(distribution: LoadDistribution): number {
+export function distributionAverage(distribution: MemberLoadDistribution): number {
   return distribution === "uniform" ? 1 : 0.5;
 }
 
@@ -100,7 +92,7 @@ export function localEquivalentLoadsForDistribution(
   qx: number,
   qy: number,
   L: number,
-  distribution: LoadDistribution,
+  distribution: MemberLoadDistribution,
 ): number[] {
   if (distribution === "uniform") return localEquivalentLoads(qx, qy, L);
   return localEquivalentLoadsVariable(

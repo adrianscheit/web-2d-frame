@@ -10,12 +10,6 @@ export function zeros(rows: number, cols: number): Matrix {
   return Array.from({ length: rows }, () => new Array<number>(cols).fill(0));
 }
 
-export function identity(n: number): Matrix {
-  const m = zeros(n, n);
-  for (let i = 0; i < n; i++) m[i]![i] = 1;
-  return m;
-}
-
 export function transpose(a: Matrix): Matrix {
   const rows = a.length;
   const cols = rows > 0 ? a[0]!.length : 0;
@@ -57,12 +51,4 @@ export function matVec(a: Matrix, x: readonly number[]): number[] {
     out[i] = sum;
   }
   return out;
-}
-
-export function addInPlace(target: Matrix, source: Matrix): void {
-  for (let i = 0; i < target.length; i++) {
-    const t = target[i]!;
-    const s = source[i]!;
-    for (let j = 0; j < t.length; j++) t[j]! += s[j]!;
-  }
 }

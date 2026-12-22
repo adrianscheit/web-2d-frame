@@ -43,6 +43,13 @@ export type LoadKind = "nodal" | "member-udl" | "self-weight";
 
 export type MemberLoadDistribution = "uniform" | "linear" | "triangular";
 
+/** Distribution shape factor along t ∈ [0, 1] from node I to node J. */
+export function distributionFactor(distribution: MemberLoadDistribution, t: number): number {
+  if (distribution === "linear") return 1 - t;
+  if (distribution === "triangular") return t;
+  return 1;
+}
+
 /** Default load direction: downward from the top (angle = -90° from +X). */
 export const DEFAULT_LOAD_ANGLE_DEG = -90;
 

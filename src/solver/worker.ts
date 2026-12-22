@@ -21,8 +21,6 @@ export type SolverResponse =
   | { type: "result"; requestId: string; result: SolverResult }
   | { type: "error"; requestId: string; code: string; message: string };
 
-export { SOLVER_VERSION };
-
 self.onmessage = (event: MessageEvent<SolverRequest>) => {
   const request = event.data;
 

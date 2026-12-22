@@ -2,9 +2,10 @@
  * Pure scene builder: converts the domain model + UI state into renderable
  * primitives (world coordinates). Testable without WebGL.
  */
-import type { Load, Member, Project } from "../core/model/types.ts";
-import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
+import type { Member, Project } from "../core/model/types.ts";
+import { distributionFactor } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
+import { memberLoadValues } from "../core/model/editing.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
 import type { ValidationReport } from "../core/validator/validator.ts";
@@ -15,7 +16,6 @@ import { buildGrid } from "./grid.ts";
 import { buildDofMap } from "../solver/dof-map.ts";
 
 export function memberLabelText(
-  project: Project,
   member: Member,
   materials: Map<string, { name: string }>,
   sections: Map<string, { name: string }>,
@@ -59,35 +59,6 @@ export function memberLabelLayout(a: Vec2, b: Vec2, camera: Camera): MemberLabel
     y: midScreen.y + up.y * offsetPx,
   };
   return { position: camera.screenToWorld(labelScreen), rotation };
-}
-
-export function memberLabelPosition(a: Vec2, b: Vec2, camera: Camera): Vec2 {
-  return memberLabelLayout(a, b, camera).position;
-}
-
-export function memberLoadParams(load: Extract<Load, { kind: "member-udl" }>): {
-  magnitude: number;
-  angleDeg: number;
-  distribution: "uniform" | "linear" | "triangular";
-} {
-  if (load.q !== undefined) {
-    return {
-      magnitude: load.q,
-      angleDeg: load.angle ?? DEFAULT_LOAD_ANGLE_DEG,
-      distribution: load.distribution ?? "uniform",
-    };
-  }
-  return {
-    magnitude: Math.abs(load.qy),
-    angleDeg: load.qy >= 0 ? 90 : DEFAULT_LOAD_ANGLE_DEG,
-    distribution: "uniform",
-  };
-}
-
-function loadDistributionFactor(distribution: "uniform" | "linear" | "triangular", t: number): number {
-  if (distribution === "linear") return 1 - t;
-  if (distribution === "triangular") return t;
-  return 1;
 }
 
 export type DiagramMode = "none" | "axial" | "shear" | "moment";
@@ -146,6 +117,7 @@ export function buildScene(input: SceneInput): Primitive[] {
   const memberById = new Map(project.members.map((m) => [m.id, m]));
   const materialById = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
   const sectionById = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
+  const dofMap = buildDofMap(project);
 
   if (input.showGrid) primitives.push(...buildGrid(camera));
 
@@ -161,7 +133,6 @@ export function buildScene(input: SceneInput): Primitive[] {
   // Members belonging to a hovered rigid group are highlighted together.
   const hoveredGroupMembers = new Set<string>();
   if (input.hoveredRigidArc) {
-    const dofMap = buildDofMap(project);
     const visibleGroups = (dofMap.groupsByNode.get(input.hoveredRigidArc.nodeId) ?? []).filter(
       (group) => group.length >= 2,
     );
@@ -200,7 +171,7 @@ export function buildScene(input: SceneInput): Primitive[] {
       primitives.push(
         text(
           labelLayout.position,
-          memberLabelText(project, member, materialById, sectionById),
+          memberLabelText(member, materialById, sectionById),
           "#475569",
           {
             size: 10,
@@ -269,7 +240,7 @@ export function buildScene(input: SceneInput): Primitive[] {
   if (input.results && input.showReactions) primitives.push(...buildReactions(input, nodeById));
 
   // --- rigid connection group arcs ----------------------------------------
-  primitives.push(...buildRigidArcs(input, nodeById, memberById));
+  primitives.push(...buildRigidArcs(input, nodeById, dofMap));
 
   // --- nodes ---------------------------------------------------------------
   const nodeRadius = px(camera, 4);
@@ -459,7 +430,9 @@ function buildLoads(
       const a = nodeById.get(member.nodeI);
       const b = nodeById.get(member.nodeJ);
       if (!a || !b) continue;
-      const { magnitude, angleDeg, distribution } = memberLoadParams(load);
+      const values = memberLoadValues(load);
+      if (!values) continue;
+      const { magnitude, angle: angleDeg, distribution } = values;
       if (magnitude === 0) continue;
       const rad = (angleDeg * Math.PI) / 180;
       const dir = { x: Math.cos(rad), y: Math.sin(rad) };
@@ -470,7 +443,7 @@ function buildLoads(
       for (let i = 0; i <= samples; i++) {
         const t = i / samples;
         const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-        const factor = loadDistributionFactor(distribution, t);
+        const factor = distributionFactor(distribution, t);
         base.push(p);
         tail.push({ x: p.x - dir.x * offset * factor, y: p.y - dir.y * offset * factor });
       }
@@ -482,7 +455,7 @@ function buildLoads(
       const arrowCount = 5;
       for (let i = 0; i < arrowCount; i++) {
         const t = (i + 0.5) / arrowCount;
-        const factor = loadDistributionFactor(distribution, t);
+        const factor = distributionFactor(distribution, t);
         if (factor <= 1e-6) continue;
         const basePt = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
         const from = {
@@ -546,11 +519,10 @@ function buildReactions(input: SceneInput, nodeById: Map<string, { x: number; y:
 function buildRigidArcs(
   input: SceneInput,
   nodeById: Map<string, { x: number; y: number }>,
-  _memberById: Map<string, { nodeI: string; nodeJ: string }>,
+  dofMap: ReturnType<typeof buildDofMap>,
 ): Primitive[] {
-  const { project, camera } = input;
+  const { camera } = input;
   const primitives: Primitive[] = [];
-  const dofMap = buildDofMap(project);
   for (const [nodeId, groups] of dofMap.groupsByNode) {
     const node = nodeById.get(nodeId);
     if (!node) continue;

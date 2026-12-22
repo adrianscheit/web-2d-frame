@@ -456,14 +456,6 @@ export function removeFromRigidGroup(
   normalizeGroups(project, nodeId, updated);
 }
 
-/** Remove a member from its rigid group (becomes its own group / hinge). */
-export function detachFromRigidGroup(project: Project, nodeId: string, memberId: string): void {
-  const groups = resolvedGroups(project, nodeId);
-  const updated = groups.map((group) => group.filter((id) => id !== memberId));
-  updated.push([memberId]);
-  normalizeGroups(project, nodeId, updated);
-}
-
 /** Connect all incident member ends at a node into a single rigid group. */
 export function connectAllRigidGroups(project: Project, nodeId: string): void {
   const incident = incidentMembers(project, nodeId).map((m) => m.id);
@@ -500,7 +492,7 @@ export function createRigidGroupFromMembers(
   normalizeGroups(project, nodeId, kept);
 }
 
-/** Replace the rigid grouping at a node (used by the detailed config dialog). */
+/** Replace the rigid grouping at a node, normalizing membership. */
 export function setRigidGroups(project: Project, nodeId: string, groups: string[][]): void {
   normalizeGroups(project, nodeId, groups);
 }
