@@ -254,6 +254,82 @@ describe("analyzeProject — inclined member & equilibrium", () => {
   });
 });
 
+describe("analyzeProject — exact member displacements", () => {
+  test("simply supported beam under UDL matches 5wL⁴/(384EI) at midspan", () => {
+    const L = 4;
+    const w = 10000;
+    const p = simplySupportedBeam(L);
+    addUdl(p, "m1", -w);
+    const result = analyzeProject(p);
+    const member = result.members[0]!;
+    const displacement = member.displacement!;
+    expect(displacement).toHaveLength(21);
+    const mid = displacement[10]!;
+    expect(mid.s).toBeCloseTo(L / 2, 12);
+    expect(mid.uy).toBeCloseTo(-(5 * w * L ** 4) / (384 * EI), 9);
+    expect(mid.ux).toBeCloseTo(0, 12);
+    // Sampled end values/rotations match the nodal FE solution.
+    const d1 = result.displacements.find((d) => d.nodeId === "n1")!;
+    const d2 = result.displacements.find((d) => d.nodeId === "n2")!;
+    expect(displacement[0]!.uy).toBeCloseTo(d1.uy, 12);
+    expect(displacement[0]!.rz).toBeCloseTo(d1.rz, 9);
+    expect(displacement[20]!.uy).toBeCloseTo(d2.uy, 12);
+    expect(displacement[20]!.rz).toBeCloseTo(d2.rz, 9);
+  });
+
+  test("cantilever UDL matches analytical deflection at interior points", () => {
+    const L = 2;
+    const w = 5000;
+    const p = cantilever(L);
+    addUdl(p, "m1", -w);
+    const result = analyzeProject(p);
+    const displacement = result.members[0]!.displacement!;
+    const x = displacement[5]!.s; // one quarter span (s = L/4)
+    // v(x) = −w·x²·(6L² − 4Lx + x²) / (24EI)
+    const expected = -(w * x * x * (6 * L * L - 4 * L * x + x * x)) / (24 * EI);
+    expect(displacement[5]!.uy).toBeCloseTo(expected, 10);
+    expect(displacement[20]!.uy).toBeCloseTo(-(w * L ** 4) / (8 * EI), 8);
+  });
+
+  test("triangular-start cantilever deflection matches analytical values", () => {
+    const L = 4;
+    const q0 = 10000;
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", L, 0);
+    addMember(p, "m1", "n1", "n2");
+    addSupport(p, "n1", "fixed");
+    p.members.find((m) => m.id === "m1")!.load = {
+      q: q0,
+      angle: -90,
+      distribution: "triangular-start",
+    };
+    const result = analyzeProject(p);
+    const displacement = result.members[0]!.displacement!;
+    // Tip deflection q0·L⁴/(30EI); midspan 49·q0·L⁴/(3840EI).
+    // Precision is limited by the existing Simpson integration of the
+    // consistent equivalent nodal loads for non-uniform distributions.
+    expect(displacement[20]!.uy).toBeCloseTo(-(q0 * L ** 4) / (30 * EI), 6);
+    expect(displacement[10]!.uy).toBeCloseTo(-(49 * q0 * L ** 4) / (3840 * EI), 6);
+  });
+
+  test("distributed axial load integrates to the exact bar elongation", () => {
+    const L = 3;
+    const q = 2000;
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", L, 0);
+    addMember(p, "m1", "n1", "n2");
+    addSupport(p, "n1", "fixed");
+    p.members.find((m) => m.id === "m1")!.load = { q, angle: 0, distribution: "uniform" };
+    const result = analyzeProject(p);
+    const displacement = result.members[0]!.displacement!;
+    expect(displacement[20]!.ux).toBeCloseTo((q * L * L) / (2 * EA), 10);
+    expect(displacement[10]!.ux).toBeCloseTo((3 * q * L * L) / (8 * EA), 10);
+    expect(displacement[20]!.uy).toBeCloseTo(0, 12);
+  });
+});
+
 describe("analyzeProject — errors", () => {
   test("detects a mechanism (single pin support)", () => {
     const p = makeProject();

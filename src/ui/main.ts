@@ -224,6 +224,10 @@ function renderResultInfo(): void {
       resultInfoPanel.replaceChildren();
       return;
     }
+    const maxDeflection = memberResult.displacement?.reduce(
+      (max, point) => Math.max(max, Math.hypot(point.ux, point.uy)),
+      0,
+    );
     resultInfoPanel.hidden = false;
     resultInfoPanel.replaceChildren(
       el("div", { class: "result-info__title", text: "Member result" }),
@@ -231,6 +235,9 @@ function renderResultInfo(): void {
       resultRow("Max |N|", formatForce(memberResult.maxAbsAxial, forceUnit)),
       resultRow("Max |T|", formatForce(memberResult.maxAbsShear, forceUnit)),
       resultRow("Max |M|", formatMoment(memberResult.maxAbsMoment, forceUnit)),
+      ...(maxDeflection !== undefined
+        ? [resultRow("Max |δ|", formatLength(maxDeflection, lengthUnit, 4))]
+        : []),
     );
     return;
   }

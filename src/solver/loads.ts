@@ -47,38 +47,70 @@ export interface DistributionCumulatives {
   i0: number;
   /** ∫₀ᵘ (u − t) f(t) dt */
   i1: number;
+  /** ∫₀ᵘ i1(x) dx (double integral, used for the exact deflection field) */
+  i2: number;
+  /** ∫₀ᵘ x · i1(x) dx (weighted double integral, used for the exact deflection field) */
+  i3: number;
 }
 
 /**
  * Exact cumulative integrals of the normalized load distribution factor
- * f(t) for t ∈ [0, 1]. Used to integrate shear/moment diagrams for
- * non-uniform distributed loads. `u` is clamped to [0, 1].
+ * f(t) for t ∈ [0, 1]. Used to integrate shear/moment diagrams and the exact
+ * Euler–Bernoulli deflection field for non-uniform distributed loads. `u` is
+ * clamped to [0, 1].
  */
 export function distributionCumulatives(
   distribution: MemberLoadDistribution,
   u: number,
 ): DistributionCumulatives {
   const x = Math.max(0, Math.min(1, u));
+  const x2 = x * x;
+  const x3 = x2 * x;
+  const x4 = x3 * x;
+  const x5 = x4 * x;
   switch (distribution) {
     case "triangular-start":
       // f(t) = 1 − t
-      return { i0: x - (x * x) / 2, i1: (x * x) / 2 - (x * x * x) / 6 };
+      return {
+        i0: x - x2 / 2,
+        i1: x2 / 2 - x3 / 6,
+        i2: x3 / 6 - x4 / 24,
+        i3: x4 / 8 - x5 / 30,
+      };
     case "triangular-end":
       // f(t) = t
-      return { i0: (x * x) / 2, i1: (x * x * x) / 6 };
+      return {
+        i0: x2 / 2,
+        i1: x3 / 6,
+        i2: x4 / 24,
+        i3: x5 / 30,
+      };
     case "triangular-symmetric": {
       // f(t) = 2t for t ≤ 0.5, 2(1 − t) for t ≥ 0.5
       if (x <= 0.5) {
-        return { i0: x * x, i1: (x * x * x) / 3 };
+        return {
+          i0: x2,
+          i1: x3 / 3,
+          i2: x4 / 12,
+          i3: x5 / 15,
+        };
       }
       const i0 = 0.5 - (1 - x) * (1 - x);
       // J(x) = ∫₀ˣ t f(t) dt; I1 = x · I0 − J.
-      const j = -1 / 12 + x * x - (2 / 3) * x * x * x;
-      return { i0, i1: x * i0 - j };
+      const j = -1 / 12 + x2 - (2 / 3) * x3;
+      // Antiderivatives of i1 and x·i1 on [0.5, 1], continued from u = 0.5.
+      const i2 = x / 12 - x2 / 4 + x3 / 3 - x4 / 12 - 1 / 96;
+      const i3 = x2 / 24 - x3 / 6 + x4 / 4 - x5 / 15 - 1 / 960;
+      return { i0, i1: x * i0 - j, i2, i3 };
     }
     default:
       // uniform: f(t) = 1
-      return { i0: x, i1: (x * x) / 2 };
+      return {
+        i0: x,
+        i1: x2 / 2,
+        i2: x3 / 6,
+        i3: x4 / 8,
+      };
   }
 }
 

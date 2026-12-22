@@ -102,5 +102,6 @@ export const COLORS = {
   diagramAxial: [0.1, 0.55, 0.35, 1] as Color,
   diagramShear: [0.15, 0.45, 0.85, 1] as Color,
   diagramMoment: [0.75, 0.25, 0.55, 1] as Color,
+  diagramDisplacement: [0.05, 0.6, 0.7, 1] as Color,
   dimension: [0.25, 0.3, 0.4, 1] as Color,
 } as const;

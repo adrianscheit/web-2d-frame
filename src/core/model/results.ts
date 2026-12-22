@@ -34,6 +34,21 @@ export interface DiagramPoint {
   value: number;
 }
 
+/**
+ * A sampled point along a member's exact Euler–Bernoulli elastic curve
+ * (axial + bending deflection including distributed-load effects).
+ */
+export interface MemberDisplacementPoint {
+  /** SI: m, distance from node I */
+  s: number;
+  /** Global X displacement, SI: m */
+  ux: number;
+  /** Global Y displacement, SI: m */
+  uy: number;
+  /** Rotation, SI: rad */
+  rz: number;
+}
+
 export interface MemberResult {
   memberId: MemberId;
   /** SI: m */
@@ -56,6 +71,12 @@ export interface MemberResult {
    * translations and the first nodal rotation.
    */
   localEndDisplacements?: number[];
+  /**
+   * Sampled elastic-curve displacements along the member (global SI).
+   * Optional for backward compatibility with older saved results; when absent,
+   * deformation sampling falls back to cubic Hermite interpolation.
+   */
+  displacement?: MemberDisplacementPoint[];
 }
 
 export interface SolverResult {

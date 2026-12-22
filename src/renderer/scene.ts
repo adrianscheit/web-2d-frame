@@ -4,7 +4,7 @@
  */
 import type { DisplayUnits, Member, Project } from "../core/model/types.ts";
 import { distributionFactor } from "../core/model/types.ts";
-import type { SolverResult } from "../core/model/results.ts";
+import type { DiagramPoint, MemberResult, SolverResult } from "../core/model/results.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { memberLoadValues } from "../core/model/editing.ts";
 import { sampleMemberDeformation } from "../core/model/deformation.ts";
@@ -131,7 +131,7 @@ export function memberLabelLayout(a: Vec2, b: Vec2, camera: Camera): MemberLabel
   return { position: camera.screenToWorld(labelScreen), rotation };
 }
 
-export type DiagramMode = "deformed" | "axial" | "shear" | "moment" | "checks";
+export type DiagramMode = "deformed" | "displacement" | "axial" | "shear" | "moment" | "checks";
 
 export interface LiveDraw {
   from: Vec2;
@@ -310,7 +310,10 @@ export function buildScene(input: SceneInput): Primitive[] {
   // --- diagrams ------------------------------------------------------------
   if (
     input.results &&
-    (input.diagramMode === "axial" || input.diagramMode === "shear" || input.diagramMode === "moment")
+    (input.diagramMode === "axial" ||
+      input.diagramMode === "shear" ||
+      input.diagramMode === "moment" ||
+      input.diagramMode === "displacement")
   ) {
     primitives.push(...buildDiagrams(input, nodeById));
   }
@@ -383,32 +386,51 @@ export function buildScene(input: SceneInput): Primitive[] {
   return primitives;
 }
 
-function formatDiagramValue(mode: DiagramMode, value: number): string {
+function formatDiagramValue(mode: DiagramMode, value: number, units: DisplayUnits): string {
+  if (mode === "displacement") return formatLength(value, units.lengthUnit, 3);
   const unit = mode === "moment" ? "kN·m" : "kN";
   return `${(value / 1000).toFixed(2)} ${unit}`;
+}
+
+function diagramPointsFor(mode: DiagramMode, member: MemberResult): DiagramPoint[] {
+  if (mode === "displacement") {
+    return (member.displacement ?? []).map((point) => ({
+      s: point.s,
+      value: Math.hypot(point.ux, point.uy),
+    }));
+  }
+  return mode === "axial" ? member.axial : mode === "shear" ? member.shear : member.moment;
 }
 
 function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: number }>): Primitive[] {
   const { project, camera, results, diagramMode } = input;
   if (!results) return [];
-  if (diagramMode !== "axial" && diagramMode !== "shear" && diagramMode !== "moment") return [];
+  if (
+    diagramMode !== "axial" &&
+    diagramMode !== "shear" &&
+    diagramMode !== "moment" &&
+    diagramMode !== "displacement"
+  ) {
+    return [];
+  }
   const resultById = new Map(results.members.map((m) => [m.memberId, m]));
-  const field = diagramMode === "axial" ? "axial" : diagramMode === "shear" ? "shear" : "moment";
   const color =
     diagramMode === "axial"
       ? COLORS.diagramAxial
       : diagramMode === "shear"
         ? COLORS.diagramShear
-        : COLORS.diagramMoment;
+        : diagramMode === "moment"
+          ? COLORS.diagramMoment
+          : COLORS.diagramDisplacement;
 
   let maxValue = 0;
   let maxLength = 0;
   for (const member of project.members) {
     const mr = resultById.get(member.id);
     if (!mr) continue;
-    const value =
-      diagramMode === "axial" ? mr.maxAbsAxial : diagramMode === "shear" ? mr.maxAbsShear : mr.maxAbsMoment;
-    maxValue = Math.max(maxValue, value);
+    const points = diagramPointsFor(diagramMode, mr);
+    if (points.length === 0) continue;
+    for (const point of points) maxValue = Math.max(maxValue, Math.abs(point.value));
     maxLength = Math.max(maxLength, mr.length);
   }
   if (maxValue <= 0 || maxLength <= 0) return [];
@@ -421,13 +443,14 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
     const b = nodeById.get(member.nodeJ);
     const mr = resultById.get(member.id);
     if (!a || !b || !mr) continue;
+    const points = diagramPointsFor(diagramMode, mr);
+    if (points.length === 0) continue;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const L = Math.hypot(dx, dy);
     if (L === 0) continue;
     const nx = -dy / L;
     const ny = dx / L;
-    const points = mr[field];
     const base: Vec2[] = [];
     const offset: Vec2[] = [];
     let peak = points[0]!;
@@ -447,10 +470,12 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
     const lx = a.x + dx * t + nx * peak.value * scale;
     const ly = a.y + dy * t + ny * peak.value * scale;
     primitives.push(
-      text({ x: lx, y: ly + px(camera, 10) }, formatDiagramValue(diagramMode, peak.value), "#0f172a", {
-        size: 10,
-        bold: true,
-      }),
+      text(
+        { x: lx, y: ly + px(camera, 10) },
+        formatDiagramValue(diagramMode, peak.value, project.options.units),
+        "#0f172a",
+        { size: 10, bold: true },
+      ),
     );
   }
   return primitives;

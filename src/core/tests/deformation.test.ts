@@ -56,6 +56,30 @@ describe("deformed shape interpolation", () => {
     expect(tip.y).toBeCloseTo(4 + tip.uy, 9);
   });
 
+  test("uses the stored exact displacement field when available", () => {
+    const p = simplySupportedBeam(4);
+    addUdl(p, "m1", -10000);
+    const result = analyzeProject(p);
+    const E = 210e9;
+    const Iz = 3.692e-5;
+    const exactMidspan = -(5 * 10000 * 4 ** 4) / (384 * E * Iz);
+    const points = sampleMemberDeformation(p, result, p.members[0]!, 1)!;
+    expect(points[10]!.uy).toBeCloseTo(exactMidspan, 9);
+  });
+
+  test("falls back to Hermite interpolation for older saved results", () => {
+    const p = simplySupportedBeam(4);
+    addUdl(p, "m1", -10000);
+    const result = analyzeProject(p);
+    for (const member of result.members) delete member.displacement;
+    const points = sampleMemberDeformation(p, result, p.members[0]!, 1)!;
+    expect(points).toHaveLength(21);
+    expect(points[10]!.uy).toBeLessThan(0);
+    // The fallback cubic is exact at the supports.
+    expect(points[0]!.uy).toBeCloseTo(0, 9);
+    expect(points[20]!.uy).toBeCloseTo(0, 9);
+  });
+
   test("deformationScale scales positions but not reported displacements", () => {
     const p = simplySupportedBeam(4);
     addUdl(p, "m1", -10000);

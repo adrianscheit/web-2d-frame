@@ -31,6 +31,7 @@ import {
   selfWeightQy,
 } from "./loads.ts";
 import { SingularMatrixError, solveLinearSystem } from "./linear-system.ts";
+import { sampleMemberDisplacement } from "./member-displacement.ts";
 import { matVec, zeros, type Matrix } from "./matrix.ts";
 import { SolverError } from "./errors.ts";
 import { SOLVER_VERSION } from "./version.ts";
@@ -44,6 +45,10 @@ interface MemberAssembly {
   s: number;
   T: Matrix6;
   kLocal: Matrix6;
+  /** Axial rigidity E·A, SI: N */
+  EA: number;
+  /** Flexural rigidity E·Iz, SI: N·m² */
+  EI: number;
   dofIndices: number[];
   /** Accumulated local consistent nodal loads from distributed loads. */
   eqLocal: number[];
@@ -159,6 +164,8 @@ export function analyzeProject(
       s: geom.s,
       T: geom.T,
       kLocal,
+      EA: material.E * section.A,
+      EI: material.E * section.Iz,
       dofIndices,
       eqLocal: new Array<number>(6).fill(0),
       distributedLoads: [],
@@ -333,6 +340,18 @@ export function analyzeProject(
       return -p[2]! + p[1]! * s + loadIntegral;
     });
 
+    const displacement = sampleMemberDisplacement({
+      L,
+      c: assembly.c,
+      s: assembly.s,
+      EA: assembly.EA,
+      EI: assembly.EI,
+      endForces: p,
+      localEndDisplacements: uLocal,
+      distributedLoads,
+      samples: DIAGRAM_SAMPLES,
+    });
+
     return {
       memberId: assembly.member.id,
       length: L,
@@ -344,6 +363,7 @@ export function analyzeProject(
       maxAbsMoment: moment.maxAbs,
       endForces: p,
       localEndDisplacements: uLocal,
+      displacement,
     };
   });
 

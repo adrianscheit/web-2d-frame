@@ -7,7 +7,7 @@
  * translation (e.g. a simply supported beam under a uniform load).
  */
 import type { Member, Project } from "./types.ts";
-import type { SolverResult } from "./results.ts";
+import type { MemberDisplacementPoint, SolverResult } from "./results.ts";
 
 export interface DeformedPoint {
   /** Parameter along the member, t ∈ [0, 1] from node I to node J. */
@@ -63,6 +63,37 @@ function resolveLocalEndDisplacements(
 }
 
 /**
+ * Resample the stored exact displacement field of a member to `samples` points.
+ * Falls back to `null` for older saved results without sampled displacements.
+ */
+function resolveStoredDisplacement(
+  result: SolverResult,
+  member: Member,
+  samples: number,
+): MemberDisplacementPoint[] | null {
+  const stored = result.members.find((m) => m.memberId === member.id)?.displacement;
+  if (!stored || stored.length < 2) return null;
+  if (stored.length === samples) return stored;
+  const count = Math.max(2, Math.floor(samples));
+  const maxIndex = stored.length - 1;
+  const resampled: MemberDisplacementPoint[] = [];
+  for (let i = 0; i < count; i++) {
+    const pos = (i / (count - 1)) * maxIndex;
+    const i0 = Math.min(maxIndex - 1, Math.floor(pos));
+    const frac = pos - i0;
+    const a = stored[i0]!;
+    const b = stored[i0 + 1]!;
+    resampled.push({
+      s: a.s + (b.s - a.s) * frac,
+      ux: a.ux + (b.ux - a.ux) * frac,
+      uy: a.uy + (b.uy - a.uy) * frac,
+      rz: a.rz + (b.rz - a.rz) * frac,
+    });
+  }
+  return resampled;
+}
+
+/**
  * Sample the deformed shape of a member in global coordinates.
  * Returns `null` if the member references missing or coincident nodes.
  */
@@ -83,6 +114,21 @@ export function sampleMemberDeformation(
   const c = dx / L;
   const s = dy / L;
 
+  const count = Math.max(2, Math.floor(samples));
+  const stored = resolveStoredDisplacement(result, member, count);
+  if (stored) {
+    return stored.map((point) => {
+      const t = point.s / L;
+      return {
+        t,
+        x: nodeI.x + dx * t + point.ux * deformationScale,
+        y: nodeI.y + dy * t + point.uy * deformationScale,
+        ux: point.ux,
+        uy: point.uy,
+      };
+    });
+  }
+
   const local = resolveLocalEndDisplacements(project, result, member) ?? [0, 0, 0, 0, 0, 0];
   const ui = local[0]!;
   const vi = local[1]!;
@@ -91,7 +137,6 @@ export function sampleMemberDeformation(
   const vj = local[4]!;
   const tj = local[5]!;
 
-  const count = Math.max(2, Math.floor(samples));
   const points: DeformedPoint[] = [];
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);

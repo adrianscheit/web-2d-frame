@@ -271,6 +271,11 @@ export function renderRibbon(
       diagramButton("📊 T", "shear", "Show the shear force diagram."),
       diagramButton("📊 M", "moment", "Show the bending moment diagram."),
       diagramButton(
+        "📉 Displacement",
+        "displacement",
+        "Show the elastic displacement diagram along each member.",
+      ),
+      diagramButton(
         "✅ Indicative Checks",
         "checks",
         "Show indicative elastic stress and deflection checks on member labels (educational only — NOT a full Eurocode design check).",

@@ -146,6 +146,41 @@ describe("member label wrapping and indicative checks", () => {
   });
 });
 
+describe("Displacement diagram rendering", () => {
+  test("simply supported beam under UDL shows a displacement diagram with peak label", () => {
+    const project = simplySupportedBeam(4);
+    addUdl(project, "m1", -10000);
+    const results = analyzeProject(project);
+    const input: SceneInput = {
+      project,
+      camera: testCamera(),
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: null,
+      results,
+      diagramMode: "displacement",
+      deformationScale: 100,
+      showLabels: false,
+      showLoads: false,
+    };
+    const primitives = buildScene(input);
+    const diagramLines = primitives.filter(
+      (p): p is PolylinePrimitive =>
+        p.kind === "polyline" && p.color === COLORS.diagramDisplacement,
+    );
+    expect(diagramLines.length).toBeGreaterThanOrEqual(2);
+    const texts = primitives.filter((p): p is TextPrimitive => p.kind === "text");
+    const peak = texts.find((t) => t.text.includes("mm") || t.text.endsWith("m"));
+    expect(peak).toBeDefined();
+    expect(peak!.text).toContain("m");
+  });
+});
+
 describe("Deformed Shape rendering", () => {
   test("simply supported beam under UDL is drawn as a curved polyline", () => {
     const project = simplySupportedBeam(4);

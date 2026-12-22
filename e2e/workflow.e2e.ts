@@ -172,7 +172,7 @@ test("project options merge display units and solver settings", async ({ page })
   await page.locator('[data-tab="results"]').click();
   await expect(page.getByRole("button", { name: /Solver Settings/ })).toHaveCount(0);
   // Without results, every Diagrams button (and the deformed-shape scale) is disabled.
-  for (const mode of ["axial", "shear", "moment", "checks", "deformed"]) {
+  for (const mode of ["axial", "shear", "moment", "displacement", "checks", "deformed"]) {
     await expect(page.locator(`[data-diagram="${mode}"]`)).toBeDisabled();
   }
   await expect(page.locator('[data-control="deformation-scale"]')).toBeDisabled();
