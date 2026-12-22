@@ -86,13 +86,20 @@ function portalFrame(): Project {
 }
 
 /**
- * Steel truss bridge: a flat 40 m road deck at y = 0 with a dense truss both
- * above and beneath it, carried by two supports at the bottom chord ends.
+ * Steel truss bridge: a flat 40 m road deck with a curved truss above and below.
  *
- * 20 panels × 5 chord lines gives 105 nodes and 264 members. All members use
- * S355 steel; the top and bottom chords use the largest section (HEB300), the
- * road uses the medium section (HEB200), and the bracing in between uses
- * smaller I and hollow sections.
+ * The top and bottom chords are quasi-curved parabolas that run from one
+ * support to the other (pin at S0, roller at S20), while the road stays
+ * straight and flat along y = 0. Verticals and alternating diagonals tie the
+ * three lines together.
+ *
+ * 20 panels give 59 nodes and 134 members. All members use S355 steel; the top
+ * and bottom chords use the largest section (HEB300), the road uses the medium
+ * section (HEB200), the verticals use HEA100 and the diagonals use a hollow
+ * RHS100x100x5 section.
+ *
+ * The road carries a heavy 50 kN/m downward load, and midspan point loads on
+ * the top and bottom chords model mounted equipment and hanging installations.
  */
 function steelTrussBridge(): Project {
   const p = createEmptyProject("Steel truss bridge");
@@ -100,100 +107,108 @@ function steelTrussBridge(): Project {
   const panels = 20;
   const panelWidth = 2; // m → 40 m span
   const materialId = "steel-S355";
+  const chordSection = "HEB300";
+  const roadSection = "HEB200";
+  const verticalSection = "HEA100";
+  const diagonalSection = "RHS100x100x5";
 
-  // Horizontal chord lines from top to bottom (metres).
-  const lines = [
-    { key: "T", y: 8 },
-    { key: "U", y: 4 },
-    { key: "R", y: 0 },
-    { key: "L", y: -3 },
-    { key: "B", y: -6 },
-  ] as const;
+  // Heavy deck load (5 × the original 10 kN/m) plus concentrated midspan loads
+  // for equipment mounted on the top chord and installations hanging below.
+  const deckLoad = 50000; // N/m
+  const topEquipmentLoad = 100000; // N downward at the top chord midspan
+  const bottomEquipmentLoad = 150000; // N downward at the bottom chord midspan
 
-  for (const line of lines) {
-    for (let i = 0; i <= panels; i++) {
-      p.nodes.push({ id: `${line.key}${i}`, x: i * panelWidth, y: line.y });
-    }
+  // Parabolic arch profile: zero at both supports, tallest at midspan.
+  const archY = (station: number, height: number) => {
+    const t = station / panels;
+    return height * 4 * t * (1 - t);
+  };
+  const topHeight = 5;
+  const bottomHeight = 4;
+
+  // The supports are shared by the top chord, the flat road and the bottom chord.
+  p.nodes.push({ id: "S0", x: 0, y: 0 });
+  p.nodes.push({ id: `S${panels}`, x: panels * panelWidth, y: 0 });
+
+  // Interior nodes of the top chord, flat road and bottom chord.
+  for (let i = 1; i < panels; i++) {
+    const x = i * panelWidth;
+    p.nodes.push({ id: `T${i}`, x, y: archY(i, topHeight) });
+    p.nodes.push({ id: `R${i}`, x, y: 0 });
+    p.nodes.push({ id: `B${i}`, x, y: -archY(i, bottomHeight) });
   }
 
   const addMember = (id: string, nodeI: string, nodeJ: string, sectionTypeId: string) => {
     p.members.push({ id, nodeI, nodeJ, materialId, sectionTypeId });
   };
 
-  // Horizontal chords: biggest sections for the top and bottom lines, medium
-  // section for the loaded road, smaller hollow sections in between.
-  const chordSections = {
-    T: "HEB300",
-    U: "RHS150x100x5",
-    R: "HEB200",
-    L: "RHS100x100x5",
-    B: "HEB300",
-  } as const;
+  // Three continuous lines from S0 to S20: curved top chord, flat road and
+  // curved bottom chord.
+  for (let i = 0; i < panels; i++) {
+    const topI = i === 0 ? "S0" : `T${i}`;
+    const topJ = i + 1 === panels ? `S${panels}` : `T${i + 1}`;
+    const roadI = i === 0 ? "S0" : `R${i}`;
+    const roadJ = i + 1 === panels ? `S${panels}` : `R${i + 1}`;
+    const bottomI = i === 0 ? "S0" : `B${i}`;
+    const bottomJ = i + 1 === panels ? `S${panels}` : `B${i + 1}`;
+    addMember(`MT${i}`, topI, topJ, chordSection);
+    addMember(`MR${i}`, roadI, roadJ, roadSection);
+    addMember(`MB${i}`, bottomI, bottomJ, chordSection);
+  }
 
-  for (const line of lines) {
-    for (let i = 0; i < panels; i++) {
-      addMember(
-        `M${line.key}${i}`,
-        `${line.key}${i}`,
-        `${line.key}${i + 1}`,
-        chordSections[line.key],
-      );
+  // Verticals connect the top chord to the road and the road to the bottom.
+  for (let i = 1; i < panels; i++) {
+    addMember(`VT${i}`, `T${i}`, `R${i}`, verticalSection);
+    addMember(`VB${i}`, `R${i}`, `B${i}`, verticalSection);
+  }
+
+  // Alternating diagonals triangulate the interior panels above and below the
+  // road.
+  for (let i = 1; i < panels - 1; i++) {
+    if (i % 2 === 1) {
+      addMember(`DT${i}`, `T${i}`, `R${i + 1}`, diagonalSection);
+      addMember(`DB${i}`, `R${i}`, `B${i + 1}`, diagonalSection);
+    } else {
+      addMember(`DT${i}`, `R${i}`, `T${i + 1}`, diagonalSection);
+      addMember(`DB${i}`, `B${i}`, `R${i + 1}`, diagonalSection);
     }
   }
 
-  // Verticals at every station, connecting adjacent chord lines.
-  const verticals = [
-    { suffix: "T", upper: "T", lower: "U", sectionTypeId: "HEA100" },
-    { suffix: "U", upper: "U", lower: "R", sectionTypeId: "SHS100x100x5" },
-    { suffix: "L", upper: "R", lower: "L", sectionTypeId: "SHS80x80x4" },
-    { suffix: "B", upper: "L", lower: "B", sectionTypeId: "HEA100" },
-  ] as const;
-
-  for (const web of verticals) {
-    for (let i = 0; i <= panels; i++) {
-      addMember(
-        `V${web.suffix}${i}`,
-        `${web.upper}${i}`,
-        `${web.lower}${i}`,
-        web.sectionTypeId,
-      );
-    }
-  }
-
-  // Zig-zag diagonals in every panel between adjacent chord lines.
-  const diagonals = [
-    { suffix: "T", lower: "U", upper: "T", sectionTypeId: "HEA100" },
-    { suffix: "U", lower: "R", upper: "U", sectionTypeId: "SHS100x100x5" },
-    { suffix: "L", lower: "L", upper: "R", sectionTypeId: "SHS80x80x4" },
-    { suffix: "B", lower: "B", upper: "L", sectionTypeId: "HEA100" },
-  ] as const;
-
-  for (const web of diagonals) {
-    for (let i = 0; i < panels; i++) {
-      const even = i % 2 === 0;
-      const nodeI = even ? `${web.lower}${i}` : `${web.upper}${i}`;
-      const nodeJ = even ? `${web.upper}${i + 1}` : `${web.lower}${i + 1}`;
-      addMember(`D${web.suffix}${i}`, nodeI, nodeJ, web.sectionTypeId);
-    }
-  }
-
-  // Two supports at the bottom chord ends (pin + roller).
+  // One pin support and one roller support at the road ends.
   p.supports = [
-    { nodeId: "B0", kind: "pin" },
-    { nodeId: `B${panels}`, kind: "roller" },
+    { nodeId: "S0", kind: "pin" },
+    { nodeId: `S${panels}`, kind: "roller" },
   ];
 
-  // 10 kN/m downward uniform load on every flat road segment.
+  // 50 kN/m downward load on the flat road deck.
   for (let i = 0; i < panels; i++) {
     p.loads.push({
       kind: "member-udl",
       memberId: `MR${i}`,
-      qy: -10000,
-      q: 10000,
+      qy: -deckLoad,
+      q: deckLoad,
       angle: -90,
       distribution: "uniform",
     });
   }
+
+  // Point loads roughly at midspan simulating heavy installations: equipment
+  // mounted on the top chord and hanging loads on the bottom chord.
+  const mid = panels / 2;
+  p.loads.push({
+    kind: "nodal",
+    nodeId: `T${mid}`,
+    fx: 0,
+    fy: -topEquipmentLoad,
+    mz: 0,
+  });
+  p.loads.push({
+    kind: "nodal",
+    nodeId: `B${mid}`,
+    fx: 0,
+    fy: -bottomEquipmentLoad,
+    mz: 0,
+  });
 
   return p;
 }
@@ -221,7 +236,7 @@ export const EXAMPLES: readonly ExampleProject[] = [
     id: "steel-truss-bridge",
     name: "Steel truss bridge",
     description:
-      "40 m steel bridge with 2 supports, 105 nodes and 264 members: flat loaded road, HEB300 top/bottom chords and smaller bracing above and below.",
+      "40 m steel bridge with 2 supports, 59 nodes and 134 members: flat loaded road deck between quasi-curved HEB300 top/bottom chords, plus midspan point loads.",
     create: steelTrussBridge,
   },
 ];

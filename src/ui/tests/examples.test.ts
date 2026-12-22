@@ -22,13 +22,60 @@ describe("built-in examples", () => {
 describe("steel truss bridge example", () => {
   const project = bridgeExample.create();
 
-  test("has at least 100 nodes, lots of members and exactly 2 supports", () => {
-    expect(project.nodes.length).toBeGreaterThanOrEqual(100);
-    expect(project.nodes).toHaveLength(105);
-    expect(project.members).toHaveLength(264);
+  test("is simplified: fewer nodes and members, exactly 2 supports", () => {
+    expect(project.nodes).toHaveLength(59);
+    expect(project.members).toHaveLength(134);
+    expect(project.nodes.length).toBeLessThan(105);
+    expect(project.members.length).toBeLessThan(264);
     expect(project.supports).toHaveLength(2);
     expect(new Set(project.nodes.map((n) => n.id)).size).toBe(project.nodes.length);
     expect(new Set(project.members.map((m) => m.id)).size).toBe(project.members.length);
+  });
+
+  test("has one pin support and one roller support", () => {
+    expect(project.supports.map((s) => s.kind)).toEqual(["pin", "roller"]);
+    const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
+    for (const support of project.supports) {
+      expect(nodeById.get(support.nodeId)!.y).toBe(0);
+    }
+  });
+
+  test("top and bottom chords are curved and the road stays flat from support to support", () => {
+    const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
+    const top = project.members.filter((m) => m.id.startsWith("MT"));
+    const bottom = project.members.filter((m) => m.id.startsWith("MB"));
+    const road = project.members.filter((m) => m.id.startsWith("MR"));
+
+    expect(top).toHaveLength(20);
+    expect(bottom).toHaveLength(20);
+    expect(road).toHaveLength(20);
+
+    // All three lines run end-to-end from S0 to S20.
+    for (const chain of [top, road, bottom]) {
+      expect(chain[0]!.nodeI).toBe("S0");
+      expect(chain[chain.length - 1]!.nodeJ).toBe("S20");
+      for (let i = 0; i < chain.length - 1; i++) {
+        expect(chain[i]!.nodeJ).toBe(chain[i + 1]!.nodeI);
+      }
+    }
+
+    // The road is straight and flat at y = 0.
+    for (const member of road) {
+      expect(nodeById.get(member.nodeI)!.y).toBe(0);
+      expect(nodeById.get(member.nodeJ)!.y).toBe(0);
+    }
+
+    // Top chord arches above the road; bottom chord arches below it.
+    const interiorTopY = top.slice(0, -1).map((m) => nodeById.get(m.nodeJ)!.y);
+    const interiorBottomY = bottom.slice(0, -1).map((m) => nodeById.get(m.nodeJ)!.y);
+    expect(Math.max(...interiorTopY)).toBeGreaterThan(0);
+    expect(Math.min(...interiorTopY)).toBeGreaterThan(0);
+    expect(Math.min(...interiorBottomY)).toBeLessThan(0);
+    expect(Math.max(...interiorBottomY)).toBeLessThan(0);
+
+    // Quasi-curved: chord nodes do not all sit at one height.
+    expect(new Set(interiorTopY).size).toBeGreaterThan(2);
+    expect(new Set(interiorBottomY).size).toBeGreaterThan(2);
   });
 
   test("passes the live validator without errors", () => {
@@ -55,39 +102,61 @@ describe("steel truss bridge example", () => {
     expect(shapes.has("I")).toBe(true);
     expect(shapes.has("RHS")).toBe(true);
 
-    const chord = sectionOf("MT0");
+    const topChord = sectionOf("MT0");
+    const bottomChord = sectionOf("MB0");
     const road = sectionOf("MR0");
-    const web = sectionOf("VT0");
+    const web = sectionOf("VT1");
 
-    // Biggest sections for top and bottom chords.
-    expect(chord.id).toBe("HEB300");
-    expect(sectionOf("MB0").id).toBe("HEB300");
+    // Biggest sections for the top and bottom chords.
+    expect(topChord.id).toBe("HEB300");
+    expect(bottomChord.id).toBe("HEB300");
     // Medium section for the road.
     expect(road.id).toBe("HEB200");
-    // Smaller sections for the structure in between.
+    // Smaller sections for the web members.
     expect(web.A).toBeLessThan(road.A);
-    expect(chord.A).toBeGreaterThan(road.A);
+    expect(web.A).toBeLessThan(topChord.A);
   });
 
-  test("loads the flat road uniformly downwards", () => {
+  test("carries a heavy flat road load and midspan point loads", () => {
     const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
     const memberById = new Map(project.members.map((m) => [m.id, m]));
     const roadMembers = project.members.filter((m) => m.id.startsWith("MR"));
+    const roadLoads = project.loads.filter((load) => load.kind === "member-udl");
+    const nodalLoads = project.loads.filter((load) => load.kind === "nodal");
 
-    expect(project.loads).toHaveLength(roadMembers.length);
-    for (const load of project.loads) {
-      expect(load.kind).toBe("member-udl");
+    expect(roadLoads).toHaveLength(roadMembers.length);
+    expect(nodalLoads).toHaveLength(2);
+
+    // The road load is heavier than the original 10 kN/m and acts downwards.
+    for (const load of roadLoads) {
       if (load.kind !== "member-udl") continue;
+      expect(load.q).toBeGreaterThanOrEqual(30000);
+      expect(load.qy).toBe(-load.q!);
+      expect(load.angle).toBe(-90);
       const member = memberById.get(load.memberId)!;
       expect(member).toBeDefined();
+      expect(member.id.startsWith("MR")).toBe(true);
       const a = nodeById.get(member.nodeI)!;
       const b = nodeById.get(member.nodeJ)!;
       // Flat road: both ends at y = 0.
       expect(a.y).toBe(0);
       expect(b.y).toBe(0);
-      expect(load.q).toBeGreaterThan(0);
-      expect(load.qy).toBeLessThan(0);
-      expect(load.angle).toBe(-90);
+    }
+
+    // Point loads sit roughly at midspan on the top and bottom chords.
+    const nodalIds = nodalLoads.map((load) => (load.kind === "nodal" ? load.nodeId : ""));
+    expect(nodalIds.sort()).toEqual(["B10", "T10"]);
+    const topNode = nodeById.get("T10")!;
+    const bottomNode = nodeById.get("B10")!;
+    expect(topNode.x).toBe(20);
+    expect(bottomNode.x).toBe(20);
+    expect(topNode.y).toBeGreaterThan(0);
+    expect(bottomNode.y).toBeLessThan(0);
+    for (const load of nodalLoads) {
+      if (load.kind !== "nodal") continue;
+      expect(load.fx).toBe(0);
+      expect(load.mz).toBe(0);
+      expect(load.fy).toBeLessThan(0);
     }
   });
 
@@ -101,13 +170,18 @@ describe("steel truss bridge example", () => {
       expect(Number.isFinite(reaction.fy)).toBe(true);
     }
 
-    // Vertical equilibrium: reactions balance the road load plus self-weight.
+    // Vertical equilibrium: reactions balance the road load, point loads and
+    // self-weight.
     const roadLoad = project.loads.reduce((sum, load) => {
       if (load.kind !== "member-udl") return sum;
       const member = project.members.find((m) => m.id === load.memberId)!;
       const a = project.nodes.find((n) => n.id === member.nodeI)!;
       const b = project.nodes.find((n) => n.id === member.nodeJ)!;
       return sum + (load.q ?? 0) * Math.hypot(b.x - a.x, b.y - a.y);
+    }, 0);
+    const nodalLoad = project.loads.reduce((sum, load) => {
+      if (load.kind !== "nodal") return sum;
+      return sum + Math.abs(load.fy);
     }, 0);
     const density = findMaterial("steel-S355")!.density;
     const selfWeight = project.members.reduce((sum, member) => {
@@ -117,6 +191,6 @@ describe("steel truss bridge example", () => {
       return sum + section.A * Math.hypot(b.x - a.x, b.y - a.y) * density * project.solver.g;
     }, 0);
     const totalVertical = result.reactions.reduce((sum, r) => sum + r.fy, 0);
-    expect(totalVertical).toBeCloseTo(roadLoad + selfWeight, 1);
+    expect(totalVertical).toBeCloseTo(roadLoad + nodalLoad + selfWeight, 1);
   });
 });
