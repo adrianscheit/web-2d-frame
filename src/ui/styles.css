@@ -682,6 +682,66 @@ body,
   gap: 0.4rem;
 }
 
+.takeoff-dialog h3 {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+}
+
+.takeoff-table-wrap {
+  overflow: auto;
+  max-height: 24rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+}
+
+.takeoff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.takeoff-table th,
+.takeoff-table td {
+  padding: 0.35rem 0.55rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.takeoff-table td:nth-child(3),
+.takeoff-table td:nth-child(4),
+.takeoff-table td:nth-child(5),
+.takeoff-table th:nth-child(3),
+.takeoff-table th:nth-child(4),
+.takeoff-table th:nth-child(5) {
+  text-align: right;
+}
+
+.takeoff-table--materials td:nth-child(2),
+.takeoff-table--materials td:nth-child(3),
+.takeoff-table--materials th:nth-child(2),
+.takeoff-table--materials th:nth-child(3) {
+  text-align: right;
+}
+
+.takeoff-table__head {
+  position: sticky;
+  top: 0;
+  background: #f8fafc;
+  font-weight: 600;
+  color: #334155;
+}
+
+.takeoff-table__subtotal {
+  background: #f1f5f9;
+  font-weight: 600;
+}
+
+.takeoff-table__total {
+  background: #e0f2fe;
+  font-weight: 700;
+}
+
 .ribbon-field select,
 .field select,
 .rigid-group select {

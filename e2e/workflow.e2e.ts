@@ -687,6 +687,35 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await page.keyboard.press("Escape");
 });
 
+test("File menu Materials & Sections summary dialog shows lengths and masses", async ({ page }) => {
+  await page.goto("/");
+  const welcome = page.locator(".modal");
+  await welcome.locator('[data-action="welcome-example"]').click();
+  const exampleModal = page.locator(".modal");
+  await exampleModal.locator('[data-action="example-simply-supported-beam"]').click();
+  await expect(exampleModal).toBeHidden();
+
+  await page.locator('[data-tab="file"]').click();
+  await page.locator("#ribbon-panel").locator('[data-action="quantities"]').click();
+  const summaryModal = page.locator(".modal");
+  await expect(summaryModal).toBeVisible();
+  await expect(summaryModal).toContainText("Materials & Sections Summary");
+  // Single 4 m HEA 200 / S235 member: 7850 × 5.38e-3 × 4 = 168.93 kg.
+  await expect(summaryModal.locator('[data-section-id="HEA200"][data-material-id="steel-S235"]')).toContainText(
+    "168.93 kg",
+  );
+  await expect(summaryModal.locator('[data-prop="takeoff-total-length"]')).toHaveText("4.000 m");
+  await expect(summaryModal.locator('[data-prop="takeoff-total-mass"]')).toHaveText("168.93 kg");
+  // Per-material breakdown: material name, member count and total mass only.
+  await expect(summaryModal).toContainText("By material");
+  const materialRow = summaryModal.locator('[data-material-summary-id="steel-S235"]');
+  await expect(materialRow).toContainText("S235");
+  await expect(materialRow.locator("td").nth(1)).toHaveText("1");
+  await expect(materialRow.locator('[data-prop="takeoff-material-mass"]')).toHaveText("168.93 kg");
+  await summaryModal.getByRole("button", { name: "Done" }).click();
+  await expect(summaryModal).toBeHidden();
+});
+
 test("member mass is shown in properties and empty-canvas drag pans in Select mode", async ({
   page,
 }) => {

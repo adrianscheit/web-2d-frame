@@ -33,6 +33,7 @@ export interface RibbonCallbacks {
   onToolChange(tool: Tool): void;
   onMaterials(): void;
   onSections(): void;
+  onQuantities(): void;
   onDefaultMaterialChange(materialId: string): void;
   onDefaultSectionChange(sectionTypeId: string): void;
   onDefaultSupportChange(kind: SupportKind): void;
@@ -102,6 +103,14 @@ export function renderRibbon(
         button("📐 Sections", callbacks.onSections, {
           class: "btn btn--ribbon",
           title: "Open the section library to view or add section types.",
+        }),
+      ),
+      group(
+        "Summary",
+        button("📊 Takeoff", callbacks.onQuantities, {
+          class: "btn btn--ribbon",
+          title: "Show total lengths and masses for every section type and material.",
+          attrs: { "data-action": "quantities" },
         }),
       ),
     );

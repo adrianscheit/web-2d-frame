@@ -21,6 +21,7 @@ import { openExampleDialog, openWelcomeDialog } from "./welcome-dialog.ts";
 import type { ExampleProject } from "./examples.ts";
 import { openNodalLoadDialog, openMemberLoadDialog } from "./load-dialogs.ts";
 import { openMaterialsDialog, openSectionsDialog } from "./library-dialog.ts";
+import { openQuantitiesDialog } from "./quantities-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
 import { downloadText, pickTextFile, projectFilename, solvedFilename } from "./io.ts";
 import { el } from "./dom.ts";
@@ -915,6 +916,7 @@ const ribbonCallbacks: RibbonCallbacks = {
   },
   onMaterials: () => void materialsLibrary(),
   onSections: () => void sectionsLibrary(),
+  onQuantities: () => openQuantitiesDialog(modalHost, project),
   onDefaultMaterialChange: (id) => {
     materialId = id;
     refreshRibbon();
