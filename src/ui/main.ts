@@ -227,10 +227,6 @@ function zoomToFitAfterLayout(): void {
 // --- model mutation & dialogs ---------------------------------------------
 
 async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
-  if (activeTab !== "draw") {
-    setStatus("Switch to Draw / Edit to modify the model.");
-    return false;
-  }
   const before = structuredClone(project);
   if (project.results) {
     const ok = await confirmDialog(
@@ -248,6 +244,8 @@ async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
   }
   history.push(before);
   fn(project);
+  // Editing from a read-only tab (File / Results) returns to Draw / Edit.
+  if (activeTab !== "draw") setActiveTab("draw");
   markDirty();
   refresh();
   return true;
@@ -544,9 +542,6 @@ const propertiesContext: PropertiesContext = {
   },
   get results() {
     return project.results ?? null;
-  },
-  get readOnly() {
-    return activeTab !== "draw";
   },
   get selectedNodeId() {
     return editor.selectedNodeId;

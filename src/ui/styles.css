@@ -291,7 +291,7 @@ body,
   top: 0;
   left: 0;
   bottom: 1.75rem;
-  width: 250px;
+  width: 300px;
   padding: 0.75rem;
   background: rgb(255 255 255 / 0.96);
   border-right: 1px solid var(--border);
@@ -336,6 +336,7 @@ body,
 }
 
 .result-diagram {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
@@ -357,6 +358,25 @@ body,
   display: block;
   width: 100%;
   height: auto;
+  cursor: crosshair;
+}
+
+.result-diagram__tooltip {
+  position: absolute;
+  z-index: 20;
+  padding: 0.2rem 0.4rem;
+  border-radius: 0.3rem;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgb(15 23 42 / 0.25);
+}
+
+.result-diagram__tooltip[hidden] {
+  display: none;
 }
 
 .props-header {

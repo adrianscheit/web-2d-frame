@@ -61,8 +61,6 @@ export interface NodalLoadValues {
 export interface PropertiesContext {
   project: Project;
   results: SolverResult | null;
-  /** True outside Draw / Edit: properties are shown read-only. */
-  readOnly: boolean;
   selectedNodeId: string | null;
   selectedMemberId: string | null;
   onMemberMaterial(memberId: string, materialId: string): void;
@@ -244,7 +242,7 @@ function renderMemberResultsSection(
     el("h3", { class: "props-section-title", text: "Diagrams" }),
     el("p", {
       class: "props-note",
-      text: "Sampled along the member from node I to node J.",
+      text: "Sampled from node I to node J; hover a diagram for exact values.",
     }),
   );
   const diagrams: {
@@ -267,13 +265,19 @@ function renderMemberResultsSection(
       class: "result-diagram",
       attrs: { "data-result-diagram-block": diagram.kind },
     });
+    const tooltip = el("div", {
+      class: "result-diagram__tooltip",
+      attrs: { "data-result-tooltip": "true", "aria-hidden": "true" },
+    });
+    tooltip.hidden = true;
     wrapper.append(
       el("div", { class: "result-diagram__header" }, el("span", { text: diagram.title })),
       renderDiagramSvg(diagram.title, diagram.kind, points, {
         formatValue: diagram.formatValue,
-        width: 220,
-        height: 64,
+        formatS: (s) => formatLength(s, lengthUnit),
+        tooltip,
       }),
+      tooltip,
     );
     section.append(wrapper);
   }
@@ -358,32 +362,6 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
   // SI: kg = density (kg/m³) × area (m²) × length (m).
   const mass = material && section ? material.density * section.A * length : null;
   const forceUnit = ctx.project.options.units.forceUnit;
-
-  if (ctx.readOnly) {
-    const load = memberLoadValues(member.load);
-    const distributionLabel = load
-      ? (MEMBER_LOAD_DISTRIBUTION_OPTIONS.find((o) => o.value === load.distribution)?.label ??
-        load.distribution)
-      : "";
-    container.append(header("Properties", "Selected: Member", true));
-    if (ctx.results) renderMemberResultsSection(container, ctx, member, ctx.results);
-    container.append(
-      propsRow("Material", material?.name ?? "—"),
-      propsRow("Section", section?.name ?? "—"),
-      propsRow("Length", formatLength(length, ctx.project.options.units.lengthUnit)),
-      propsRow("Mass", mass === null ? "—" : formatMass(mass), { "data-prop": "member-mass" }),
-    );
-    container.append(
-      el("h3", { class: "props-section-title", text: "Member load" }),
-      load && load.magnitude !== 0
-        ? propsRow(
-            "Load",
-            `${formatForce(load.magnitude, forceUnit)}/m @ ${load.angle.toFixed(2)}° · ${distributionLabel}`,
-          )
-        : el("p", { class: "props-note", text: "No member load." }),
-    );
-    return;
-  }
 
   const matSelect = materialSelect(
     ctx.project,
@@ -515,29 +493,19 @@ function renderConnectedMembersSection(
     const info = describeMemberAtNode(project, node, member, materials, sections);
     if (!info) continue;
     const angleText = info.angle.toFixed(2);
-    let angleControl: HTMLElement;
-    if (ctx.readOnly) {
-      angleControl = el("span", {
-        class: "props-value",
-        text: angleText,
-        attrs: { "data-prop": "connected-member-angle" },
-      });
-    } else {
-      const angleInput = numberInput(Number(angleText), {
-        "data-prop": "connected-member-angle",
-      });
-      angleInput.addEventListener("change", () => {
-        const value = Number(angleInput.value);
-        if (Number.isFinite(value)) ctx.onMemberAngleAtNode(node.id, member.id, value);
-      });
-      angleControl = angleInput;
-    }
+    const angleInput = numberInput(Number(angleText), {
+      "data-prop": "connected-member-angle",
+    });
+    angleInput.addEventListener("change", () => {
+      const value = Number(angleInput.value);
+      if (Number.isFinite(value)) ctx.onMemberAngleAtNode(node.id, member.id, value);
+    });
     const row = el(
       "div",
       { class: "props-member-row", attrs: { "data-connected-member": member.id } },
       el("span", { class: "props-label", text: info.description }),
       el("span", { class: "props-label", text: "∠ (°)" }),
-      angleControl,
+      angleInput,
     );
     list.append(row);
   }
@@ -612,7 +580,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
           attrs: { "data-prop": "rigid-group-angle" },
         }),
       );
-      if (group.length > 1 && !ctx.readOnly) {
+      if (group.length > 1) {
         row.append(
           button(
             "➖",
@@ -628,7 +596,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
       item.append(row);
     }
     const available = incidentMembers(project, node.id).filter((m) => !group.includes(m.id));
-    if (available.length > 0 && !ctx.readOnly) {
+    if (available.length > 0) {
       const addSelect = select(
         [
           { value: "", label: "➕ Add member end to this group…" },
@@ -661,7 +629,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
   const nonRigidIds = incident.map((m) => m.id).filter((id) => !rigidMemberIds.has(id));
   const hasRigidGroup = groups.length > 0;
   const allConnected = groups.length === 1 && groups[0]!.group.length === incidentCount;
-  if (!ctx.readOnly && (hasRigidGroup || incidentCount >= 2)) {
+  if (hasRigidGroup || incidentCount >= 2) {
     const actions = el("div", { class: "props-actions" });
     if (nonRigidIds.length >= 2) {
       actions.append(
@@ -700,35 +668,6 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
   container.classList.add("properties-panel--selected");
   const unit = ctx.project.options.units.lengthUnit;
   const forceUnit = ctx.project.options.units.forceUnit;
-  if (ctx.readOnly) {
-    const supportLabel = node.support
-      ? node.support.charAt(0).toUpperCase() + node.support.slice(1)
-      : "None";
-    const nodal = node.load;
-    const magnitude = nodal ? Math.hypot(nodal.fx, nodal.fy) : 0;
-    const angleDeg =
-      nodal && magnitude > 0 ? directionToAngle(nodal.fx, nodal.fy) : DEFAULT_LOAD_ANGLE_DEG;
-    container.append(header("Properties", "Selected: Node", true));
-    if (ctx.results) renderNodeResultsSection(container, ctx, node, ctx.results);
-    container.append(
-      propsRow(`X (${lengthUnitLabel(unit)})`, toDisplayLength(node.x, unit).toFixed(3)),
-      propsRow(`Y (${lengthUnitLabel(unit)})`, toDisplayLength(node.y, unit).toFixed(3)),
-      propsRow("Support", supportLabel),
-    );
-    renderConnectedMembersSection(container, ctx, node);
-    container.append(el("h3", { class: "props-section-title", text: "Nodal load" }));
-    if (nodal && (magnitude !== 0 || nodal.mz !== 0)) {
-      container.append(
-        propsRow("Force", formatForce(magnitude, forceUnit)),
-        propsRow("Angle (°)", angleDeg.toFixed(2)),
-        propsRow(`Mz`, formatMoment(nodal.mz, forceUnit)),
-      );
-    } else {
-      container.append(el("p", { class: "props-note", text: "No nodal load." }));
-    }
-    renderRigidGroupsSection(container, ctx, node);
-    return;
-  }
   const xInput = numberInput(toDisplayLength(node.x, unit), { "data-prop": "node-x" });
   const yInput = numberInput(toDisplayLength(node.y, unit), { "data-prop": "node-y" });
   const applyCoordinates = () => {

@@ -142,6 +142,13 @@ test("draw → support → load → solve → results workflow", async ({ page }
   for (const diagram of ["axial", "shear", "moment", "displacement"]) {
     await expect(resultPanel.locator(`svg[data-result-diagram="${diagram}"]`)).toBeVisible();
   }
+  // Hovering a diagram shows the hovered position/value in a tooltip.
+  const axialBlock = resultPanel.locator('[data-result-diagram-block="axial"]');
+  await axialBlock.locator("svg").hover();
+  const diagramTooltip = axialBlock.locator("[data-result-tooltip]");
+  await expect(diagramTooltip).toBeVisible();
+  await expect(diagramTooltip).toContainText(/m ·/);
+  await expect(axialBlock.locator('[data-hover-guide="true"]')).toHaveAttribute("visibility", "visible");
   // Selecting a node shows its reaction/displacement results and end forces.
   // The post-solve Zoom Fit uses 15% padding on each side; the member spans 4 m.
   const fitScale = Math.min((resultBox.width * 0.7) / 4, resultBox.height * 0.7);
