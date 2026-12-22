@@ -249,75 +249,116 @@ function sameMemberLoad(a: Project["loads"][number], b: Project["loads"][number]
 }
 
 /**
- * Remove a node. If exactly two collinear members with the same material and
- * section meet at the node, they are merged into a single member instead of
- * both being deleted. Supports and nodal loads at the removed node go away.
+ * Remove a node.
+ *
+ * Any pair of incident members that form a straight line through the node and
+ * use the same material and section are merged into one member. Every
+ * unpaired incident member (does not form such a line) is removed. Supports
+ * and nodal loads at the removed node go away.
  */
 export function removeNode(project: Project, nodeId: string): void {
   const node = project.nodes.find((n) => n.id === nodeId);
+  if (!node) return;
   const attached = incidentMembers(project, nodeId);
-  if (node && attached.length === 2) {
-    const [m1, m2] = attached as [Member, Member];
+
+  const used = new Set<string>();
+  const pairs: {
+    m1: Member;
+    m2: Member;
+    n1: Node;
+    n2: Node;
+  }[] = [];
+  for (let i = 0; i < attached.length; i++) {
+    const m1 = attached[i]!;
+    if (used.has(m1.id)) continue;
     const otherId1 = m1.nodeI === nodeId ? m1.nodeJ : m1.nodeI;
-    const otherId2 = m2.nodeI === nodeId ? m2.nodeJ : m2.nodeI;
     const n1 = project.nodes.find((n) => n.id === otherId1);
-    const n2 = project.nodes.find((n) => n.id === otherId2);
-    if (
-      n1 &&
-      n2 &&
-      n1.id !== n2.id &&
-      m1.materialId === m2.materialId &&
-      m1.sectionTypeId === m2.sectionTypeId &&
-      collinearThroughNode(node, n1, n2)
-    ) {
-      const newId = nextId("M", project.members.map((m) => m.id));
-      const loads1 = project.loads.filter(
-        (l): l is Extract<typeof l, { kind: "member-udl" }> =>
-          l.kind === "member-udl" && l.memberId === m1.id,
-      );
-      const loads2 = project.loads.filter(
-        (l): l is Extract<typeof l, { kind: "member-udl" }> =>
-          l.kind === "member-udl" && l.memberId === m2.id,
-      );
-      const preserved = [...loads1];
-      if (loads1.length === 0) preserved.push(...loads2);
-      else if (loads2.length === 1 && loads1.length === 1 && !sameMemberLoad(loads1[0]!, loads2[0]!)) {
-        preserved.push(...loads2);
-      }
-      project.members = project.members.filter((m) => m.id !== m1.id && m.id !== m2.id);
-      project.loads = project.loads.filter(
-        (l) => !(l.kind === "member-udl" && (l.memberId === m1.id || l.memberId === m2.id)),
-      );
-      project.members.push({
-        id: newId,
-        nodeI: n1.id,
-        nodeJ: n2.id,
-        materialId: m1.materialId,
-        sectionTypeId: m1.sectionTypeId,
-      });
-      for (const load of preserved) {
-        project.loads.push({ ...load, memberId: newId });
-      }
-      project.rigidGroups = project.rigidGroups
-        .filter((rg) => rg.nodeId !== nodeId)
-        .map((rg) => ({
-          ...rg,
-          groups: rg.groups.map((group) =>
-            Array.from(new Set(group.map((id) => (id === m1.id || id === m2.id ? newId : id)))),
-          ),
-        }));
-      project.supports = project.supports.filter((s) => s.nodeId !== nodeId);
-      project.loads = project.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
-      project.nodes = project.nodes.filter((n) => n.id !== nodeId);
-      return;
+    if (!n1) continue;
+    for (let j = i + 1; j < attached.length; j++) {
+      const m2 = attached[j]!;
+      if (used.has(m2.id)) continue;
+      if (m1.materialId !== m2.materialId || m1.sectionTypeId !== m2.sectionTypeId) continue;
+      const otherId2 = m2.nodeI === nodeId ? m2.nodeJ : m2.nodeI;
+      if (otherId1 === otherId2) continue;
+      const n2 = project.nodes.find((n) => n.id === otherId2);
+      if (!n2 || !collinearThroughNode(node, n1, n2)) continue;
+      used.add(m1.id);
+      used.add(m2.id);
+      pairs.push({ m1, m2, n1, n2 });
+      break;
     }
   }
-  const attachedIds = attached.map((m) => m.id);
-  for (const memberId of attachedIds) removeMember(project, memberId);
+
+  const removedIds = new Set<string>();
+  const replacedBy = new Map<string, string>();
+
+  // Remove every incident member that does not participate in a collinear pair.
+  for (const member of attached) {
+    if (used.has(member.id)) continue;
+    removedIds.add(member.id);
+    project.members = project.members.filter((m) => m.id !== member.id);
+    project.loads = project.loads.filter(
+      (l) => !(l.kind === "member-udl" && l.memberId === member.id),
+    );
+  }
+
+  // Merge each collinear matching pair into a single member.
+  for (const { m1, m2, n1, n2 } of pairs) {
+    const loads1 = project.loads.filter(
+      (l): l is Extract<typeof l, { kind: "member-udl" }> =>
+        l.kind === "member-udl" && l.memberId === m1.id,
+    );
+    const loads2 = project.loads.filter(
+      (l): l is Extract<typeof l, { kind: "member-udl" }> =>
+        l.kind === "member-udl" && l.memberId === m2.id,
+    );
+    const preserved = [...loads1];
+    if (loads1.length === 0) preserved.push(...loads2);
+    else if (loads2.length === 1 && loads1.length === 1 && !sameMemberLoad(loads1[0]!, loads2[0]!)) {
+      preserved.push(...loads2);
+    }
+    project.members = project.members.filter((m) => m.id !== m1.id && m.id !== m2.id);
+    project.loads = project.loads.filter(
+      (l) => !(l.kind === "member-udl" && (l.memberId === m1.id || l.memberId === m2.id)),
+    );
+    const newId = nextId("M", project.members.map((m) => m.id));
+    project.members.push({
+      id: newId,
+      nodeI: n1.id,
+      nodeJ: n2.id,
+      materialId: m1.materialId,
+      sectionTypeId: m1.sectionTypeId,
+    });
+    for (const load of preserved) {
+      project.loads.push({ ...load, memberId: newId });
+    }
+    removedIds.add(m1.id);
+    removedIds.add(m2.id);
+    replacedBy.set(m1.id, newId);
+    replacedBy.set(m2.id, newId);
+  }
+
+  project.rigidGroups = project.rigidGroups
+    .filter((rg) => rg.nodeId !== nodeId)
+    .map((rg) => ({
+      ...rg,
+      groups: rg.groups
+        .map((group) =>
+          Array.from(
+            new Set(
+              group
+                .filter((id) => !removedIds.has(id))
+                .map((id) => replacedBy.get(id) ?? id),
+            ),
+          ),
+        )
+        .filter((group) => group.length > 0),
+    }))
+    .filter((rg) => rg.groups.length > 0);
   project.supports = project.supports.filter((s) => s.nodeId !== nodeId);
   project.loads = project.loads.filter((l) => !(l.kind === "nodal" && l.nodeId === nodeId));
-  project.rigidGroups = project.rigidGroups.filter((rg) => rg.nodeId !== nodeId);
   project.nodes = project.nodes.filter((n) => n.id !== nodeId);
+  removeOrphanNodes(project);
 }
 
 /** Resolved rigid groups at a node (explicit or the default single group). */

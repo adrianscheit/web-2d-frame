@@ -126,7 +126,10 @@ export function buildScene(input: SceneInput): Primitive[] {
   const hoveredGroupMembers = new Set<string>();
   if (input.hoveredRigidArc) {
     const dofMap = buildDofMap(project);
-    const group = dofMap.groupsByNode.get(input.hoveredRigidArc.nodeId)?.[input.hoveredRigidArc.groupIndex];
+    const visibleGroups = (dofMap.groupsByNode.get(input.hoveredRigidArc.nodeId) ?? []).filter(
+      (group) => group.length >= 2,
+    );
+    const group = visibleGroups[input.hoveredRigidArc.groupIndex];
     for (const key of group ?? []) hoveredGroupMembers.add(key.split("|")[0]!);
   }
 
@@ -510,16 +513,16 @@ function buildRigidArcs(
   for (const [nodeId, groups] of dofMap.groupsByNode) {
     const node = nodeById.get(nodeId);
     if (!node) continue;
-    for (let gi = 0; gi < groups.length; gi++) {
-      const group = groups[gi]!;
-      if (group.length === 0) continue;
+    const visibleGroups = groups.filter((group) => group.length >= 2);
+    for (let gi = 0; gi < visibleGroups.length; gi++) {
+      const group = visibleGroups[gi]!;
       const hovered = input.hoveredRigidArc?.nodeId === nodeId && input.hoveredRigidArc.groupIndex === gi;
       const selected =
         input.selectedNodeId === nodeId ||
         (input.selectedRigidGroup?.nodeId === nodeId && input.selectedRigidGroup.groupIndex === gi);
       const color = selected ? COLORS.memberSelected : hovered ? COLORS.rigidArcHover : COLORS.rigidArc;
       const radius = px(camera, rigidRingRadiusPx(gi));
-      // Every rigid group is a full concentric circle around the node.
+      // Every rigid group (at least 2 members) is a full concentric circle around the node.
       primitives.push({
         kind: "arc",
         center: node,

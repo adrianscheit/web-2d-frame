@@ -153,7 +153,11 @@ function updateStatusBar(): void {
       ? `⚠️ ${validation.errors.length} errors, ${validation.warnings.length} warnings`
       : "✅ No issues",
     `Units: ${lengthUnitLabel(project.options.lengthUnit)} / ${forceUnitLabel(project.options.forceUnit)} / ${stressUnitLabel(project.options.stressUnit)}`,
-    activeTab === "results" ? "🔒 Read-only results" : "✏️ Editable",
+    activeTab === "draw"
+      ? "✏️ Editable"
+      : activeTab === "results"
+        ? "🔒 Read-only results"
+        : "🔒 Read-only",
   ];
   if (statusMessage) parts.push(statusMessage);
   statusBar.textContent = parts.join("  |  ");
@@ -172,7 +176,6 @@ function refreshRibbon(): void {
     showReactions: editor.showReactions,
     deformationScale: editor.deformationScale,
     project,
-    readOnly: activeTab === "results",
     hasResults: Boolean(project.results),
     selectedNodeId: editor.selectedNodeId,
     selectedMemberId: editor.selectedMemberId,
@@ -258,7 +261,8 @@ function renderResultInfo(): void {
 }
 
 function refresh(): void {
-  editor.readOnly = activeTab === "results";
+  editor.readOnly = activeTab !== "draw";
+  editor.resultsMode = activeTab === "results";
   editor.requestRender();
   updateStatusBar();
   refreshRibbon();
@@ -267,6 +271,7 @@ function refresh(): void {
 }
 
 function setActiveTab(tab: RibbonTab): void {
+  const previousTab = activeTab;
   activeTab = tab;
   for (const button of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
     const active = button.dataset.tab === tab;
@@ -274,8 +279,11 @@ function setActiveTab(tab: RibbonTab): void {
     button.setAttribute("aria-selected", String(active));
   }
   if (tab !== "draw") {
-    editor.setTool("select");
+    // Pan is the default (and only editing-neutral) operation outside Draw / Edit.
     editor.setSelection(null, null);
+    editor.setTool("pan");
+  } else if (previousTab !== "draw") {
+    editor.setTool("select");
   }
   if (tab !== "results") editor.clearResultSelection();
   refresh();
@@ -292,8 +300,8 @@ function zoomToFitAfterLayout(): void {
 // --- model mutation & dialogs ---------------------------------------------
 
 async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
-  if (activeTab === "results") {
-    setStatus("Results view is read-only — switch to Draw / Edit to modify.");
+  if (activeTab !== "draw") {
+    setStatus("Switch to Draw / Edit to modify the model.");
     return false;
   }
   const before = structuredClone(project);
@@ -478,7 +486,7 @@ function addNodalLoadAtPoint(point: { x: number; y: number }): void {
 
 function openContextMenu(clientX: number, clientY: number, target: ContextTarget): void {
   const items: ContextMenuItem[] = [];
-  const readOnly = activeTab === "results";
+  const readOnly = activeTab !== "draw";
   if (!readOnly) {
     if (target.supportKind && target.nodeId) {
       const nodeId = target.nodeId;
@@ -904,6 +912,16 @@ const ribbonCallbacks: RibbonCallbacks = {
   onSave: () => saveProject(),
   onProjectOptions: () => void projectOptions(),
   onToolChange: (tool) => {
+    if (tool === "delete") {
+      if (editor.selectedNodeId || editor.selectedMemberId) {
+        // Delete the current selection immediately without activating Delete mode.
+        editor.deleteSelection();
+        return;
+      }
+      editor.setTool("delete");
+      setStatus("Delete: click a node or member to remove it. Click empty space or press Esc to return to Select.");
+      return;
+    }
     if (tool === "member-load" && editor.selectedMemberId) {
       const memberId = editor.selectedMemberId;
       editor.setTool("select");
@@ -936,7 +954,6 @@ const ribbonCallbacks: RibbonCallbacks = {
     refreshRibbon();
     refreshProperties();
   },
-  onDelete: () => editor.deleteSelection(),
   onUndo: () => undo(),
   onRedo: () => redo(),
   onRunSolver: () => void runSolver(),

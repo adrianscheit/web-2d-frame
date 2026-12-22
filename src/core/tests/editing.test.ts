@@ -327,4 +327,47 @@ describe("removeNode merging collinear matching members", () => {
     removeNode(p, "n2");
     expect(p.members).toHaveLength(0);
   });
+
+  test("merges a collinear matching pair and removes unpaired incident members", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 2, 0);
+    addNode(p, "n3", 4, 0);
+    addNode(p, "n4", 2, 3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addMember(p, "m3", "n2", "n4");
+    removeNode(p, "n2");
+    expect(p.members).toHaveLength(1);
+    expect(new Set([p.members[0]!.nodeI, p.members[0]!.nodeJ])).toEqual(new Set(["n1", "n3"]));
+    expect(p.nodes.some((n) => n.id === "n4")).toBe(false);
+  });
+
+  test("does not merge a collinear pair using different material or section", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 2, 0);
+    addNode(p, "n3", 4, 0);
+    addMember(p, "m1", "n1", "n2", "steel-S235", "HEA200");
+    addMember(p, "m2", "n2", "n3", "steel-S355", "HEA200");
+    removeNode(p, "n2");
+    expect(p.members).toHaveLength(0);
+  });
+
+  test("merges every collinear matching pair at a node", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 2, 0);
+    addNode(p, "n3", 4, 0);
+    addNode(p, "n4", 2, -2);
+    addNode(p, "n5", 2, 2);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addMember(p, "m3", "n2", "n4");
+    addMember(p, "m4", "n2", "n5");
+    removeNode(p, "n2");
+    expect(p.members).toHaveLength(2);
+    const pairs = p.members.map((m) => [m.nodeI, m.nodeJ].sort().join("|")).sort();
+    expect(pairs).toEqual(["n1|n3", "n4|n5"]);
+  });
 });

@@ -32,7 +32,8 @@ export type Tool =
   | "nodal-load"
   | "member-load"
   | "rigid-add"
-  | "rigid-remove";
+  | "rigid-remove"
+  | "delete";
 
 export interface RigidGroupSelection {
   nodeId: string;
@@ -78,7 +79,10 @@ export class Editor {
   showDeformed = true;
   showReactions = true;
   deformationScale = 1;
+  /** Model editing/selection is available only in Draw / Edit. */
   readOnly = false;
+  /** True when the read-only view is Solver / Results (allows result picking). */
+  resultsMode = false;
 
   /** Only nodes and members are selectable (supports/loads resolve to them). */
   selectedNodeId: string | null = null;
@@ -91,7 +95,14 @@ export class Editor {
   private readonly gl: GLRenderer;
   private readonly overlay: TextOverlay;
   private raf = 0;
-  private panState: { x: number; y: number } | null = null;
+  private panState: {
+    x: number;
+    y: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+    canSelectResult: boolean;
+  } | null = null;
   private drawStart: editing.Point | null = null;
   private dragNode: {
     nodeId: string;
@@ -228,6 +239,28 @@ export class Editor {
     };
   }
 
+  /** Resolve a canvas click to the model node/member that owns it. */
+  private hitModelTarget(
+    project: Project,
+    world: editing.Point,
+  ): { nodeId: string | null; memberId: string | null } {
+    const node = hitNode(project, world, this.camera, 12);
+    if (node) return { nodeId: node.id, memberId: null };
+    const support = hitSupport(project, world, this.camera, 16);
+    if (support) return { nodeId: support.nodeId, memberId: null };
+    const load = hitLoad(project, world, this.camera, 8);
+    if (load) {
+      const target = project.loads[load.index];
+      if (target?.kind === "nodal") return { nodeId: target.nodeId, memberId: null };
+      if (target?.kind === "member-udl") return { nodeId: null, memberId: target.memberId };
+    }
+    const arc = hitRigidArc(project, world, this.camera, 6);
+    if (arc) return { nodeId: arc.nodeId, memberId: null };
+    const member = hitMember(project, world, this.camera, 8);
+    if (member) return { nodeId: null, memberId: member.member.id };
+    return { nodeId: null, memberId: null };
+  }
+
   private selectResultAt(world: editing.Point): void {
     const results = this.host.getResults();
     if (!results) {
@@ -273,7 +306,15 @@ export class Editor {
   private onPointerDown = (event: PointerEvent) => {
     const world = this.worldPoint(event);
     if (event.button === 1 || this.tool === "pan" || this.spaceDown) {
-      this.panState = { x: event.clientX, y: event.clientY };
+      this.panState = {
+        x: event.clientX,
+        y: event.clientY,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        canSelectResult:
+          this.resultsMode && this.tool === "pan" && event.button === 0 && !this.spaceDown,
+      };
       this.canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
       return;
@@ -283,9 +324,10 @@ export class Editor {
 
     if (this.tool === "select") {
       if (this.readOnly) {
-        // In Solver / Results mode nodes and members are not selectable as
-        // model elements — only computed results can be picked.
-        this.selectResultAt(world);
+        // Nodes and members are only selectable in Draw / Edit. In the
+        // Solver / Results view only computed results can be picked.
+        if (this.resultsMode) this.selectResultAt(world);
+        else this.setSelection(null, null);
         return;
       }
       const node = hitNode(project, world, this.camera, 12);
@@ -348,7 +390,31 @@ export class Editor {
     }
 
     if (this.readOnly) {
-      this.host.onStatus("Results view is read-only — switch to Draw to edit.");
+      this.host.onStatus("Switch to Draw / Edit to modify the model.");
+      return;
+    }
+
+    if (this.tool === "delete") {
+      const target = this.hitModelTarget(project, world);
+      if (target.memberId) {
+        const memberId = target.memberId;
+        this.host.mutate((p) => editing.removeMember(p, memberId));
+        if (this.selectedMemberId === memberId) this.setSelection(null, null);
+        this.host.onStatus("Deleted member");
+        this.requestRender();
+        return;
+      }
+      if (target.nodeId) {
+        const nodeId = target.nodeId;
+        this.host.mutate((p) => editing.removeNode(p, nodeId));
+        if (this.selectedNodeId === nodeId) this.setSelection(null, null);
+        this.host.onStatus("Deleted node");
+        this.requestRender();
+        return;
+      }
+      this.setSelection(null, null);
+      this.setTool("select");
+      this.host.onStatus("Select tool");
       return;
     }
 
@@ -411,7 +477,14 @@ export class Editor {
     if (this.panState) {
       const dx = event.clientX - this.panState.x;
       const dy = event.clientY - this.panState.y;
-      this.panState = { x: event.clientX, y: event.clientY };
+      if (
+        !this.panState.moved &&
+        Math.hypot(event.clientX - this.panState.startX, event.clientY - this.panState.startY) >= 3
+      ) {
+        this.panState.moved = true;
+      }
+      this.panState.x = event.clientX;
+      this.panState.y = event.clientY;
       this.camera.pan(dx, dy);
       this.requestRender();
       return;
@@ -535,7 +608,11 @@ export class Editor {
 
   private onPointerUp = (event: PointerEvent) => {
     if (this.panState) {
+      const pan = this.panState;
       this.panState = null;
+      if (pan.canSelectResult && !pan.moved) {
+        this.selectResultAt(this.worldPoint(event));
+      }
       return;
     }
     if (this.dragSupport) {
@@ -695,21 +772,23 @@ export class Editor {
 
   private onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
-      // Esc cancels whatever operation is active and returns to Select.
+      // Esc cancels whatever operation is active and returns to the default
+      // tool: Select in Draw / Edit, Pan in File and Solver / Results.
       if (this.isTypingTarget(event.target) && event.target instanceof HTMLElement) {
         event.target.blur();
       }
       this.dragNode = null;
       this.dragSupport = null;
       this.panState = null;
-      if (this.tool !== "select") this.setTool("select");
+      const defaultTool: Tool = this.readOnly ? "pan" : "select";
+      if (this.tool !== defaultTool) this.setTool(defaultTool);
       else {
         this.drawStart = null;
         this.liveDraw = null;
         this.rigidDrag = null;
       }
       this.setSelection(null, null);
-      this.host.onStatus("Select tool");
+      this.host.onStatus(defaultTool === "pan" ? "Pan tool" : "Select tool");
       return;
     }
     if (this.isTypingTarget(event.target)) return;

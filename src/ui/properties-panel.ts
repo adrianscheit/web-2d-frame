@@ -215,20 +215,33 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
 
 function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext, node: Node): void {
   const project = ctx.project;
-  const groups = resolvedGroups(project, node.id);
+  const rawGroups = resolvedGroups(project, node.id);
+  // A rigid group must contain at least two member ends to exist.
+  const groups = rawGroups
+    .map((group, rawIndex) => ({ group, rawIndex }))
+    .filter(({ group }) => group.length >= 2);
   container.append(el("h3", { class: "props-section-title", text: "Rigid groups" }));
-  if (groups.length === 0) {
+  if (rawGroups.length === 0) {
     container.append(
       el("p", { class: "props-note", text: "No incident members at this node." }),
     );
     return;
   }
-  container.append(
-    el("p", {
-      class: "props-note",
-      text: "Members in the same group rotate together. Each group is drawn as a growing full circle around the node.",
-    }),
-  );
+  if (groups.length === 0) {
+    container.append(
+      el("p", {
+        class: "props-note",
+        text: "No rigid groups at this node — a rigid group needs at least 2 members. Members rotate independently (hinged).",
+      }),
+    );
+  } else {
+    container.append(
+      el("p", {
+        class: "props-note",
+        text: "Members in the same group rotate together. Each group is drawn as a growing full circle around the node.",
+      }),
+    );
+  }
   const materials = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
   const sections = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
   const describe = (member: Member): { description: string; angle: number } | null => {
@@ -245,18 +258,18 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
     };
   };
 
-  for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
-    const group = groups[groupIndex]!;
+  for (let displayIndex = 0; displayIndex < groups.length; displayIndex++) {
+    const { group, rawIndex } = groups[displayIndex]!;
     const item = el("div", {
       class: "rigid-props-item",
-      attrs: { "data-rigid-group": String(groupIndex) },
+      attrs: { "data-rigid-group": String(displayIndex) },
     });
     item.append(
       el(
         "div",
         { class: "rigid-props-row" },
-        el("span", { class: "props-value", text: `Group ${groupIndex + 1} · circle ${groupIndex + 1}` }),
-        el("span", { class: "props-label", text: `${group.length} member${group.length === 1 ? "" : "s"}` }),
+        el("span", { class: "props-value", text: `Group ${displayIndex + 1} · circle ${displayIndex + 1}` }),
+        el("span", { class: "props-label", text: `${group.length} members` }),
       ),
     );
     for (const memberId of group) {
@@ -285,7 +298,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
         row.append(
           button(
             "➖",
-            () => ctx.onRemoveFromRigidGroup(node.id, groupIndex, member.id),
+            () => ctx.onRemoveFromRigidGroup(node.id, rawIndex, member.id),
             {
               class: "btn btn--small",
               title: "Remove this member from this rigid group (becomes its own group).",
@@ -312,7 +325,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
         ],
         "",
         (value) => {
-          if (value) ctx.onAddToRigidGroup(node.id, groupIndex, value);
+          if (value) ctx.onAddToRigidGroup(node.id, rawIndex, value);
         },
         { "data-action": "rigid-add-member" },
       );
@@ -321,10 +334,12 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
     container.append(item);
   }
 
-  const hasMulti = groups.some((group) => group.length > 1);
-  if (hasMulti || groups.length > 1) {
+  const incidentCount = incidentMembers(project, node.id).length;
+  const hasRigidGroup = groups.length > 0;
+  const allConnected = groups.length === 1 && groups[0]!.group.length === incidentCount;
+  if (hasRigidGroup || incidentCount >= 2) {
     const actions = el("div", { class: "props-actions" });
-    if (hasMulti) {
+    if (hasRigidGroup) {
       actions.append(
         button("🔓 Break all groups", () => ctx.onBreakRigidGroups(node.id), {
           class: "btn btn--small",
@@ -332,7 +347,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
         }),
       );
     }
-    if (groups.length > 1) {
+    if (incidentCount >= 2 && !allConnected) {
       actions.append(
         button("🔗 Connect all", () => ctx.onConnectAllRigid(node.id), {
           class: "btn btn--small",
@@ -340,7 +355,7 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
         }),
       );
     }
-    container.append(actions);
+    if (actions.childElementCount > 0) container.append(actions);
   }
 }
 

@@ -293,9 +293,9 @@ test("member label selection, node drag, support editing and rigid group propert
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
   await expect(panel.locator('[data-prop="node-x"]')).toHaveCount(1);
   await expect(panel.locator('[data-rigid-group]')).toHaveCount(1);
-  // Removing one member from the group creates a second concentric group.
+  // Removing one member breaks the group: a rigid group needs at least 2 members.
   await panel.locator('[data-action="rigid-remove-member"]').first().click();
-  await expect(panel.locator('[data-rigid-group]')).toHaveCount(2);
+  await expect(panel.locator('[data-rigid-group]')).toHaveCount(0);
   await panel.locator('[data-action="rigid-connect-all"]').click();
   await expect(panel.locator('[data-rigid-group]')).toHaveCount(1);
 
@@ -370,6 +370,60 @@ test("rigid group drag add/remove and no-common-vertex error", async ({ page }) 
   await page.mouse.move(cx - 80, cy + 160, { steps: 8 });
   await page.mouse.up();
   await expect(page.locator("#status-bar")).toContainText(/must share a common vertex/i);
+});
+
+test("Delete tool deletes immediately and selection is limited to Draw/Edit", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  const drawMember = async () => {
+    await page.locator('[data-tool="member"]').click();
+    await page.mouse.move(cx - 160, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 160, cy, { steps: 5 });
+    await page.mouse.up();
+  };
+  const panel = page.locator("#properties-panel");
+
+  await drawMember();
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+
+  // Nodes/members cannot be selected in the File tab.
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(cx, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  await page.locator('[data-tab="file"]').click();
+  await expect(page.locator("#viewport")).toHaveCSS("cursor", "grab");
+  await page.mouse.click(cx, cy);
+  await expect(panel).toBeHidden();
+
+  // Delete with a selection removes it immediately and does not activate Delete mode.
+  await page.locator('[data-tab="draw"]').click();
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(cx, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  await page.locator("#ribbon-panel").getByRole("button", { name: /Delete/ }).click();
+  await expect(page.locator("#status-bar")).toContainText("0 nodes · 0 members");
+  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-tool="delete"]')).toHaveAttribute("aria-pressed", "false");
+
+  // With nothing selected, Delete becomes an operation: clicking a member deletes it.
+  await drawMember();
+  await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
+  await page.locator('[data-tool="delete"]').click();
+  await expect(page.locator('[data-tool="delete"]')).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.click(cx, cy);
+  await expect(page.locator("#status-bar")).toContainText("0 nodes · 0 members");
+
+  // Clicking empty space returns to Select.
+  await page.mouse.click(cx + 260, cy - 140);
+  await expect(page.locator('[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-tool="delete"]')).toHaveAttribute("aria-pressed", "false");
 });
 
 test("properties panel, load selection and movable support", async ({ page }) => {

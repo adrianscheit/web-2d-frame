@@ -19,7 +19,6 @@ export interface RibbonState {
   showReactions: boolean;
   deformationScale: number;
   project: Project;
-  readOnly: boolean;
   hasResults: boolean;
   selectedNodeId: string | null;
   selectedMemberId: string | null;
@@ -39,7 +38,6 @@ export interface RibbonCallbacks {
   onDefaultMaterialChange(materialId: string): void;
   onDefaultSectionChange(sectionTypeId: string): void;
   onDefaultSupportChange(kind: SupportKind): void;
-  onDelete(): void;
   onUndo(): void;
   onRedo(): void;
   onRunSolver(): void;
@@ -283,17 +281,13 @@ export function renderRibbon(
       group("History", undoButton, redoButton),
       group(
         "Edit",
-        button("🗑️ Delete Selected", callbacks.onDelete, {
-          class: "btn btn--ribbon",
-          title: "Delete the selected node, member, support or load. Deleting a vertex between two collinear matching members joins them.",
-        }),
-      ),
-      group(
-        "Mode",
-        el("span", {
-          class: "ribbon-note",
-          text: state.readOnly ? "🔒 Read-only results view" : "✏️ Editable",
-        }),
+        toolButton(
+          "🗑️ Delete",
+          "delete",
+          state,
+          callbacks,
+          "Deletes a node or member. If something is selected it is deleted immediately; otherwise click nodes or members in the viewport to delete them. Click empty space or press Esc to return to Select.",
+        ),
       ),
     );
     return;
@@ -376,13 +370,6 @@ export function renderRibbon(
         text: state.hasResults
           ? "✅ Results available — click reactions or members in the viewport for details"
           : "No results yet — run the solver",
-      }),
-    ),
-    group(
-      "Mode",
-      el("span", {
-        class: "ribbon-note",
-        text: state.readOnly ? "🔒 Read-only results view" : "✏️ Editable",
       }),
     ),
   );

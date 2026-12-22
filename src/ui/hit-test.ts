@@ -253,8 +253,8 @@ export function hitRigidArc(
     const node = nodeById.get(nodeId);
     if (!node) continue;
     const distance = Math.hypot(point.x - node.x, point.y - node.y);
-    for (let gi = 0; gi < groups.length; gi++) {
-      if (groups[gi]!.length === 0) continue;
+    const visibleGroups = groups.filter((group) => group.length >= 2);
+    for (let gi = 0; gi < visibleGroups.length; gi++) {
       const radius = rigidRingRadiusPx(gi) / camera.scale;
       const radial = Math.abs(distance - radius);
       if (radial <= bestDistance) {
