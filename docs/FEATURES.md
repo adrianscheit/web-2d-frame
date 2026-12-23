@@ -1,6 +1,6 @@
 # Frame2D — Feature Reference
 
-Detailed, user-facing description of what Frame2D does. For setup, see the [README](../README.md); for architecture rules and coding conventions, see [AGENTS.md](../AGENTS.md).
+Detailed, user-facing description of what Frame2D does. For setup, see the [README](../README.md); for architecture rules and coding conventions, see [AGENTS.md](../AGENTS.md); for the solver and check theory, see [THEORY.md](./THEORY.md).
 
 ## Ribbon UI (MS Word / Outlook style)
 
@@ -10,7 +10,7 @@ Detailed, user-facing description of what Frame2D does. For setup, see the [READ
   * **Member** draws by dragging, or by clicking the start point then the end point, with a live preview.
   * Other tools act only on valid targets: **Support** places on existing nodes or creates a node at the clicked point (splitting a member mid-span), **Nodal Load** on nodes, **Member Load** on members (selecting a member and clicking Member Load opens its dialog immediately), **Move Node** moves a selected node (or one clicked after activating the tool) to the next clicked point using node-first/grid snapping, and **Delete** removes nodes or members. Dropping or moving a node onto another node merges them.
 * **Solver:** Run solver with a progress modal. Gravity $g$ and member self-weight (enabled by default) live in **Project Options** and are saved per project.
-* **Results:** read-only view with always-visible reactions and a Diagrams selector: $N$, $T$, $M$, Displacement, Deformed Shape (default) or Indicative Checks (no "None" option). Displacement diagrams sample the exact Euler–Bernoulli elastic curve along each member. Indicative check results (elastic stress, utilization, deflection vs. $L/250$) are printed in each member label as colorized multi-line text (green/red) — no dialog or table, and no technical member IDs. Click-select and drag-pan work as in Draw / Edit; the Properties panel shows the computed results.
+* **Results:** read-only view with always-visible reactions and a Diagrams selector: $N$, $T$, $M$, Displacement, Deformed Shape (default) or Indicative Checks (no "None" option). Displacement diagrams sample the exact Euler–Bernoulli elastic curve along each member. Indicative check results (elastic stress, simplified EC3 §6.3.1 buckling reduction, utilization, deflection vs. $L/250$) are printed in each member label as colorized multi-line text (green/red) — no dialog or table, and no technical member IDs. A short educational-only remark in the Properties panel explains the scope and limitations of the checks. Click-select and drag-pan work as in Draw / Edit; the Properties panel shows the computed results.
 
 ## Canvas aids
 
@@ -25,7 +25,7 @@ Detailed, user-facing description of what Frame2D does. For setup, see the [READ
 
 Visible on **every ribbon tab** whenever a node or member is selected, hidden when nothing is selected. It always uses the same editable Draw / Edit layout; editing from a read-only tab asks before clearing results and returns to Draw / Edit.
 
-* When results exist, a **Result · Member** section appears on top with summary values (max |N|/|T|/|M|/|δ|, end forces, indicative checks) and four inline diagrams (axial $N$, shear $T$, moment $M$, displacement) with min/max labels, axis positions (I / mid / J) and hover tooltips for sampled values. A selected node shows reactions, displacements and connected member-end forces.
+* When results exist, a **Result · Member** section appears on top with summary values (max |N|/|T|/|M|/|δ|, end forces, indicative checks including buckling χ and a scope note) and four inline diagrams (axial $N$, shear $T$, moment $M$, displacement) with min/max labels, axis positions (I / mid / J) and hover tooltips for sampled values. A selected node shows reactions, displacements and connected member-end forces.
 * Members use a pair of **Material** and **Section** selectors and display their editable load model (magnitude, angle, distribution).
 * Selected nodes list their **Connected members** with editable angle inputs (changing an angle moves/rotates the member around the node); rigid-group angles are display-only.
 * Selected elements show properties (coordinates, support type, load magnitude/angle, delete/split actions) without technical IDs. Rigid groups are managed here: add/remove individual member ends, break groups, connect all, or create a rigid group from the non-rigid members when at least 2 exist.

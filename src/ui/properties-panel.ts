@@ -223,9 +223,23 @@ function renderMemberResultsSection(
       el(
         "div",
         { class: "props-row" },
-        el("span", { class: "props-label", text: "Stress" }),
+        el("span", {
+          class: "props-label",
+          text: check.bucklingChi !== undefined ? "Stress / buckling" : "Stress",
+        }),
         passBadge(check.stressOk),
       ),
+    );
+    if (check.bucklingChi !== undefined) {
+      section.append(
+        propsRow("Buckling χ", check.bucklingChi.toFixed(3)),
+        propsRow(
+          "Buckling utilization",
+          `${((check.bucklingUtilization ?? 0) * 100).toFixed(1)} %`,
+        ),
+      );
+    }
+    section.append(
       propsRow(
         "δ / limit",
         `${formatLength(check.maxDeflection, lengthUnit, 4)} ≤ ${formatLength(check.deflectionLimit, lengthUnit, 4)}`,
@@ -236,6 +250,11 @@ function renderMemberResultsSection(
         el("span", { class: "props-label", text: "Deflection (L/250)" }),
         passBadge(check.deflectionOk),
       ),
+      el("p", {
+        class: "props-note",
+        attrs: { "data-prop": "indicative-checks-note" },
+        text: "⚠️ Educational only — not a Eurocode design check. Elastic stress (|N|/A + |M|/W) is compared with fy (or fck for concrete) without partial factors; compression adds a simplified EC3 §6.3.1 in-plane buckling reduction (L_cr = L); deflection is total displacement vs. L/250. Load combinations, shear, lateral-torsional, second-order and concrete design checks are not included.",
+      }),
     );
   }
 

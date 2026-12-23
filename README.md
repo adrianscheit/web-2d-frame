@@ -52,7 +52,7 @@ src/renderer/# raw WebGL2 rendering (camera, grid, scene, overlay)
 src/ui/      # ribbon, editor interactions, properties panel, dialogs, IO
 scripts/     # Bun dev server, static build, serve
 e2e/         # Playwright E2E specs
-docs/        # feature reference
+docs/        # feature and theory reference
 ```
 
 Module-by-module layout, architecture rules and coding conventions: [`AGENTS.md`](./AGENTS.md).
@@ -79,5 +79,6 @@ One-time setup: set **Settings → Pages → Source** to **GitHub Actions**. All
 ## Documentation
 
 * [`docs/FEATURES.md`](./docs/FEATURES.md) — detailed user-facing feature reference.
+* [`docs/THEORY.md`](./docs/THEORY.md) — short theory reference: conventions, solver equations, elastic curve sampling and indicative checks.
 * [`AGENTS.md`](./AGENTS.md) — architecture, SI unit rules, UI/UX invariants, and agent/contributor guidelines.
 * [`LICENSE`](./LICENSE) — GPL-3.0-or-later.
