@@ -332,7 +332,7 @@ describe("member drawing auto-dimensions", () => {
     expect(primitives.filter((p): p is TextPrimitive => p.kind === "text").some((t) => t.text.includes("L="))).toBe(false);
   });
 
-  test("Move Node destination shows only a marker, no dimension text", () => {
+  test("Move Node preview shows the length line and guides when the destination is on the grid", () => {
     const project = gridNodesProject();
     const input: SceneInput = {
       project,
@@ -346,12 +346,13 @@ describe("member drawing auto-dimensions", () => {
       validation: null,
       liveDraw: {
         from: { x: -2, y: 0 },
-        to: { x: 1.25, y: 0.75 },
-        length: 3.33,
-        angleDeg: 13,
+        to: { x: 0, y: 0 },
+        length: 2,
+        angleDeg: 0,
         nearestDistance: null,
-        dimensionText: false,
-        marker: true,
+        fromGrid: false,
+        toGrid: true,
+        dimensionGuides: true,
       },
       results: null,
       diagramMode: "deformed",
@@ -360,12 +361,24 @@ describe("member drawing auto-dimensions", () => {
       showLoads: false,
     };
     const primitives = buildScene(input);
+    // Member-style preview line plus L/angle text.
+    expect(primitives.filter((p) => p.kind === "line" && p.color === COLORS.preview)).toHaveLength(1);
+    const texts = primitives.filter((p): p is TextPrimitive => p.kind === "text");
+    expect(texts.some((t) => t.text.includes("L="))).toBe(true);
+    // Auto-dimensions to the nearest nodes around the grid destination.
     expect(
-      primitives.filter(
-        (p) => p.kind === "circle" && p.color === COLORS.preview && p.center.x === 1.25,
-      ),
+      primitives.filter((p) => p.kind === "line" && p.color === COLORS.dimension).length,
+    ).toBeGreaterThan(0);
+    expect(texts.some((t) => t.text === "3.000 m")).toBe(true);
+
+    // Destination snapped to an existing node: length preview stays, no guides.
+    const snapped = buildScene({
+      ...input,
+      liveDraw: { ...input.liveDraw!, toGrid: false, to: { x: 1.5, y: -2 } },
+    });
+    expect(snapped.filter((p) => p.kind === "line" && p.color === COLORS.dimension)).toHaveLength(0);
+    expect(
+      snapped.filter((p): p is TextPrimitive => p.kind === "text" && p.text.includes("L=")),
     ).toHaveLength(1);
-    expect(primitives.filter((p): p is TextPrimitive => p.kind === "text" && p.text.includes("L="))).toHaveLength(0);
-    expect(primitives.filter((p) => p.kind === "line" && p.color === COLORS.dimension)).toHaveLength(0);
   });
 });

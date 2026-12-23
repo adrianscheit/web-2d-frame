@@ -531,15 +531,17 @@ export class Editor {
         const end = snap.point;
         const length = editing.distance(source, end);
         const angleDeg = directionToAngle(end.x - source.x, end.y - source.y);
-        // Move Node shows only the destination point (no auto-dimensions/text).
+        // Move Node shows the same length preview as Member drawing, plus
+        // auto-dimensions when the destination is on the grid (not a node).
         this.liveDraw = {
           from: { x: source.x, y: source.y },
           to: end,
           length,
           angleDeg,
           nearestDistance: nearestNodeDistance(project, end, source.id),
-          dimensionText: false,
-          marker: true,
+          fromGrid: false,
+          toGrid: snap.node === null,
+          dimensionGuides: true,
         };
         this.setHover(snap.node?.id ?? null, null);
         this.requestRender();

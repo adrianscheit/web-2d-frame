@@ -149,8 +149,6 @@ export interface LiveDraw {
   preview?: boolean;
   /** Draw the L / angle / distance text label (default true). */
   dimensionText?: boolean;
-  /** Draw a small destination marker at `to` (Move Node destination point). */
-  marker?: boolean;
 }
 
 /**
@@ -486,16 +484,6 @@ export function buildScene(input: SceneInput): Primitive[] {
           { size: 12, bold: true },
         ),
       );
-    }
-    if (input.liveDraw.marker) {
-      primitives.push({
-        kind: "circle",
-        center: to,
-        radius: px(camera, 5),
-        color: COLORS.preview,
-        width: 1.5,
-        fill: true,
-      });
     }
   }
 
