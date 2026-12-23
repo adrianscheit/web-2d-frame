@@ -419,16 +419,6 @@ function setSupportAt(nodeId: string, kind: SupportKind): void {
   });
 }
 
-/** Context-menu points are already snapped; only exact coincidence should merge/split. */
-const SNAPPED_POINT_TOLERANCE = 1e-6;
-
-function addSupportAtPoint(point: { x: number; y: number }, kind: SupportKind): void {
-  void mutateProject((p) => {
-    const node = editing.ensureNodeAt(p, point, SNAPPED_POINT_TOLERANCE);
-    node.support = kind;
-  });
-}
-
 function splitMemberAt(memberId: string, point: { x: number; y: number }): void {
   void mutateProject((p) => {
     editing.splitMember(p, memberId, point);
@@ -470,23 +460,21 @@ function breakRigidGroupAt(nodeId: string): void {
   void mutateProject((p) => editing.breakRigidGroup(p, nodeId));
 }
 
-function addNodeAtPoint(point: { x: number; y: number }): void {
-  void mutateProject((p) => {
-    editing.ensureNodeAt(p, point, SNAPPED_POINT_TOLERANCE);
-  });
-}
-
-function addNodalLoadAtPoint(point: { x: number; y: number }): void {
-  let nodeId: string | null = null;
-  void mutateProject((p) => {
-    nodeId = editing.ensureNodeAt(p, point, SNAPPED_POINT_TOLERANCE).id;
-  }).then(() => {
-    if (nodeId) void editNodalLoad(nodeId);
-  });
+/** Exact position of a node; context-menu node actions start from this point. */
+function nodePoint(nodeId: string): { x: number; y: number } | null {
+  const node = project.nodes.find((n) => n.id === nodeId);
+  return node ? { x: node.x, y: node.y } : null;
 }
 
 function openContextMenu(clientX: number, clientY: number, target: ContextTarget): void {
   const items: ContextMenuItem[] = [];
+  // While a tool other than Select/Pan is active, offer Cancel (Esc) first.
+  if (editor.tool !== "select" && editor.tool !== "pan") {
+    items.push(
+      { label: "✖️ Cancel (Esc)", onSelect: () => editor.cancelOperation() },
+      { label: "", separator: true, onSelect: () => {} },
+    );
+  }
   if (target.supportKind && target.nodeId) {
     const nodeId = target.nodeId;
     items.push(
@@ -494,6 +482,10 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
       { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
       { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
       { label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) },
+      {
+        label: "📏 Draw member from here",
+        onSelect: () => editor.startMemberFrom(nodePoint(nodeId) ?? target.world),
+      },
       { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
     );
   } else if (target.nodeId) {
@@ -512,7 +504,7 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
       { label: "⬇️ Add/edit nodal load…", onSelect: () => void editNodalLoad(nodeId) },
       {
         label: "📏 Draw member from here",
-        onSelect: () => editor.startMemberFrom(target.world),
+        onSelect: () => editor.startMemberFrom(nodePoint(nodeId) ?? target.world),
       },
       { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
     );
@@ -543,23 +535,11 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
       { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
     );
   } else {
-    items.push(
-      {
-        label: "📏 Draw member from here",
-        onSelect: () => editor.startMemberFrom(target.world),
-      },
-      { label: "🧱 Add pin support here", onSelect: () => addSupportAtPoint(target.world, "pin") },
-      { label: "🧱 Add roller support here", onSelect: () => addSupportAtPoint(target.world, "roller") },
-      { label: "🧱 Add fixed support here", onSelect: () => addSupportAtPoint(target.world, "fixed") },
-      { label: "⬇️ Add nodal load here", onSelect: () => addNodalLoadAtPoint(target.world) },
-      { label: "➕ Add node here", onSelect: () => addNodeAtPoint(target.world) },
-    );
+    items.push({
+      label: "📏 Draw member from here",
+      onSelect: () => editor.startMemberFrom(target.world),
+    });
   }
-  items.push({ label: "", separator: true, onSelect: () => {} });
-  items.push(
-    { label: "↩️ Undo", onSelect: undo, disabled: !history.canUndo() },
-    { label: "↪️ Redo", onSelect: redo, disabled: !history.canRedo() },
-  );
   contextMenu.open(clientX, clientY, items);
 }
 

@@ -49,13 +49,14 @@ Visible on **every ribbon tab** whenever a node or member is selected, hidden wh
 
 ## Right-click context menu
 
-* **Empty space:** draw member from here, add pin/roller/fixed support here, add nodal load here, add node here.
-* **Node:** set/remove support, add nodal load, move node, draw member from here (the member starts at the node and the next click finishes it), delete node.
-* **Support:** change kind, remove support, move support, delete node.
+* **Empty space:** draw member from here.
+* **Node:** set/remove support, add nodal load, draw member from here (the member starts at that node and the next click finishes it), delete node.
+* **Support:** change kind, remove support, draw member from here (starting at the node), delete node.
 * **Member:** add uniform load, split here, delete member.
 * **Load:** edit load, delete load.
 * **Rigid arc:** break rigid group, delete node.
-* **Always:** Undo / Redo (and Zoom fit lives in the viewport corner button, not in the context menu).
+* **When a tool other than Select/Pan is active:** **Cancel (Esc)** is the first entry — it works like pressing Esc (cancels the operation, deselects and returns to Select).
+* Undo / Redo are not in the context menu (they live in the ribbon, with Ctrl+Z / Ctrl+Y); Zoom fit lives in the viewport corner button.
 
 The same menu is available on every ribbon tab; editing actions from File or Results ask before clearing results and return to Draw / Edit.
 

@@ -319,6 +319,32 @@ test("context menu, Draw/Edit selection and undo/redo", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+
+  // Right-click a node → "Draw member from here" starts the member at that node.
+  await page.mouse.click(cx - 160, cy, { button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(menu).not.toContainText("Undo");
+  await expect(menu).not.toContainText("Redo");
+  await menu.getByRole("menuitem", { name: /Draw member from here/ }).click();
+  await expect(menu).toBeHidden();
+  await page.mouse.move(cx + 160, cy - 120, { steps: 4 });
+  await page.mouse.click(cx + 160, cy - 120);
+  await expect(page.locator("#status-bar")).toContainText("3 nodes · 2 members");
+
+  // With a non-default tool active, the context menu starts with Cancel (Esc),
+  // which cancels, deselects and returns to Select like pressing Esc.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-tool="member"]').click();
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.click(cx + 260, cy - 140, { button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(menu.locator(".context-menu__item").first()).toContainText("Cancel (Esc)");
+  await expect(menu).not.toContainText("Add node here");
+  await menu.getByRole("menuitem", { name: /Cancel \(Esc\)/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#properties-panel")).toBeHidden();
 });
 
 test("ribbon groups, File library, tooltips and Esc returns to Select", async ({ page }) => {
@@ -721,15 +747,17 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await expect(menu).not.toContainText("Remove support");
   await page.keyboard.press("Escape");
 
-  // Right-click empty space → all addable elements are listed.
+  // Right-click empty space → only "Draw member from here" (no add-element entries).
   await page.mouse.click(cx + 260, cy - 140, { button: "right" });
   await expect(menu).toBeVisible();
   await expect(menu).toContainText("Draw member from here");
-  await expect(menu).toContainText("Add pin support here");
-  await expect(menu).toContainText("Add roller support here");
-  await expect(menu).toContainText("Add fixed support here");
-  await expect(menu).toContainText("Add nodal load here");
-  await expect(menu).toContainText("Add node here");
+  await expect(menu).not.toContainText("Add pin support here");
+  await expect(menu).not.toContainText("Add roller support here");
+  await expect(menu).not.toContainText("Add fixed support here");
+  await expect(menu).not.toContainText("Add nodal load here");
+  await expect(menu).not.toContainText("Add node here");
+  await expect(menu).not.toContainText("Undo");
+  await expect(menu).not.toContainText("Redo");
   await page.keyboard.press("Escape");
 });
 

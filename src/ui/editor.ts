@@ -803,10 +803,16 @@ export class Editor {
     if (memberId) this.setSelection(null, memberId);
     else if (nodeId) this.setSelection(nodeId, null);
     else this.setSelection(null, null);
+    // On a node/support/arc target, "here" is exactly that node's position.
+    const nodeTarget = nodeId ? project.nodes.find((n) => n.id === nodeId) : undefined;
     this.host.openContextMenu(event.clientX, event.clientY, {
-      // Adding a node/support/load snaps to an existing node first, then the
-      // grid (never raw float screen→world coords). Splitting uses the raw point.
-      world: memberId ? world : this.snapPoint(world),
+      // Splitting uses the raw click point; node targets use the node itself;
+      // otherwise snap to an existing vertex first, then the adaptive grid.
+      world: memberId
+        ? world
+        : nodeTarget
+          ? { x: nodeTarget.x, y: nodeTarget.y }
+          : this.snapPoint(world),
       nodeId,
       memberId,
       supportKind: support?.kind ?? null,
@@ -826,16 +832,7 @@ export class Editor {
       if (this.isTypingTarget(event.target) && event.target instanceof HTMLElement) {
         event.target.blur();
       }
-      this.dragNode = null;
-      this.dragSupport = null;
-      this.panState = null;
-      this.drawStart = null;
-      this.memberPendingClick = false;
-      this.liveDraw = null;
-      this.moveSourceId = null;
-      if (this.tool !== "select") this.setTool("select");
-      this.setSelection(null, null);
-      this.host.onStatus("Select tool");
+      this.cancelOperation();
       return;
     }
     if (this.isTypingTarget(event.target)) return;
@@ -876,6 +873,23 @@ export class Editor {
     this.canvas.style.cursor = tool === "pan" ? "grab" : "default";
     this.host.onToolChanged(tool);
     this.requestRender();
+  }
+
+  /**
+   * Cancel any active tool/operation, deselect and return to the Select tool.
+   * Used by Esc and by the context-menu "Cancel (Esc)" entry.
+   */
+  cancelOperation(): void {
+    this.dragNode = null;
+    this.dragSupport = null;
+    this.panState = null;
+    this.drawStart = null;
+    this.memberPendingClick = false;
+    this.liveDraw = null;
+    this.moveSourceId = null;
+    if (this.tool !== "select") this.setTool("select");
+    this.setSelection(null, null);
+    this.host.onStatus("Select tool");
   }
 
   /** Start drawing a member from an existing point (context-menu "Draw member from here"). */
