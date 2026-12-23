@@ -57,6 +57,13 @@ export function fromDisplayDistributed(value: number, unit: ForceUnit): number {
   return fromDisplayForce(value, unit);
 }
 
+/** Remove floating-point noise from a value for display inputs (0.30000000000000004 → 0.3). */
+export function cleanDisplayNumber(value: number): number {
+  if (!Number.isFinite(value)) return value;
+  const cleaned = Number(value.toPrecision(12));
+  return Math.abs(cleaned) < 1e-9 ? 0 : cleaned;
+}
+
 export function lengthUnitLabel(unit: LengthUnit): string {
   return unit;
 }

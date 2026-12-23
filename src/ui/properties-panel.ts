@@ -33,6 +33,7 @@ import {
   type ResultDiagramKind,
 } from "./result-diagrams.ts";
 import {
+  cleanDisplayNumber,
   distributedUnitLabel,
   forceUnitLabel,
   formatForce,
@@ -668,8 +669,12 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
   container.classList.add("properties-panel--selected");
   const unit = ctx.project.options.units.lengthUnit;
   const forceUnit = ctx.project.options.units.forceUnit;
-  const xInput = numberInput(toDisplayLength(node.x, unit), { "data-prop": "node-x" });
-  const yInput = numberInput(toDisplayLength(node.y, unit), { "data-prop": "node-y" });
+  const xInput = numberInput(cleanDisplayNumber(toDisplayLength(node.x, unit)), {
+    "data-prop": "node-x",
+  });
+  const yInput = numberInput(cleanDisplayNumber(toDisplayLength(node.y, unit)), {
+    "data-prop": "node-y",
+  });
   const applyCoordinates = () => {
     const x = fromDisplayLength(Number(xInput.value), unit);
     const y = fromDisplayLength(Number(yInput.value), unit);

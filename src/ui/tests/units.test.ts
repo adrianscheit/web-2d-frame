@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  cleanDisplayNumber,
   formatForce,
   formatLength,
   formatMass,
@@ -32,6 +33,14 @@ describe("units (presentation layer)", () => {
 
   test("stress conversion", () => {
     expect(toDisplayStress(235e6, "MPa")).toBeCloseTo(235, 9);
+  });
+
+  test("cleanDisplayNumber strips floating-point noise", () => {
+    expect(cleanDisplayNumber(0.30000000000000004)).toBe(0.3);
+    expect(cleanDisplayNumber(0.09999999999999998)).toBe(0.1);
+    expect(cleanDisplayNumber(-1e-12)).toBe(0);
+    expect(Object.is(cleanDisplayNumber(-1e-12), 0)).toBe(true);
+    expect(cleanDisplayNumber(300.00000000000006)).toBe(300);
   });
 
   test("formatters include units", () => {

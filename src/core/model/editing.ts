@@ -37,6 +37,38 @@ export function distance(a: Point, b: Point): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
+/** Node coordinates are kept clean to 1 nm in model units (SI metres). */
+const COORDINATE_DECIMALS = 9;
+
+/** Round a computed coordinate to a clean value (1e-9 m by default, normalizing -0). */
+export function cleanCoordinate(value: number, decimals = COORDINATE_DECIMALS): number {
+  if (!Number.isFinite(value)) return value;
+  const factor = 10 ** decimals;
+  const rounded = Math.round(value * factor) / factor;
+  return rounded === 0 ? 0 : rounded;
+}
+
+/**
+ * Snap `value` to the nearest multiple of `step` with clean decimal output
+ * (e.g. 0.30000000000000004 → 0.3 for step 0.1). GRID_STEPS below 1 all have
+ * exact integer reciprocals (100, 50, 20, 10, 5, 2), so snapping as integer
+ * index / factor avoids both float noise and v/step half-step mis-rounding.
+ */
+export function snapToStep(value: number, step: number): number {
+  if (!(step > 0) || !Number.isFinite(step)) return value;
+  if (step >= 1) {
+    const snapped = Math.round(value / step) * step;
+    return snapped === 0 ? 0 : snapped;
+  }
+  const factor = Math.round(1 / step);
+  if (!Number.isFinite(factor) || factor <= 0) {
+    const snapped = Math.round(value / step) * step;
+    return snapped === 0 ? 0 : snapped;
+  }
+  const snapped = Math.round(value * factor) / factor;
+  return snapped === 0 ? 0 : snapped;
+}
+
 export function projectPointOnSegment(
   p: Point,
   a: Point,
@@ -52,10 +84,16 @@ export function projectPointOnSegment(
   return { t, point, distance: distance(p, point) };
 }
 
-export function findNodeNear(project: Project, point: Point, tolerance: number): Node | null {
+export function findNodeNear(
+  project: Project,
+  point: Point,
+  tolerance: number,
+  excludeNodeId?: string,
+): Node | null {
   let best: Node | null = null;
   let bestDist = tolerance;
   for (const node of project.nodes) {
+    if (node.id === excludeNodeId) continue;
     const d = distance(node, point);
     if (d <= bestDist) {
       best = node;
@@ -63,6 +101,35 @@ export function findNodeNear(project: Project, point: Point, tolerance: number):
     }
   }
   return best;
+}
+
+export type SnapTarget = "node" | "grid";
+
+export interface SnapResult {
+  point: Point;
+  target: SnapTarget;
+  node: Node | null;
+}
+
+/**
+ * Resolve an edit/snap target: existing nodes always take priority over the
+ * adaptive grid, so a node carrying floating-point noise (e.g. 0.09999999999999998)
+ * wins over a grid point at 0.1. `excludeNodeId` skips a node being dragged/moved.
+ */
+export function snapPointForEdit(
+  project: Project,
+  point: Point,
+  nodeTolerance: number,
+  gridStep: number,
+  excludeNodeId?: string,
+): SnapResult {
+  const node = findNodeNear(project, point, nodeTolerance, excludeNodeId);
+  if (node) return { point: { x: node.x, y: node.y }, target: "node", node };
+  return {
+    point: { x: snapToStep(point.x, gridStep), y: snapToStep(point.y, gridStep) },
+    target: "grid",
+    node: null,
+  };
 }
 
 export interface MemberHit {
@@ -105,8 +172,8 @@ export function splitMember(project: Project, memberId: string, point: Point): N
 
   const newNode: Node = {
     id: nextId("N", project.nodes.map((n) => n.id)),
-    x: hit.point.x,
-    y: hit.point.y,
+    x: cleanCoordinate(hit.point.x),
+    y: cleanCoordinate(hit.point.y),
   };
   project.nodes.push(newNode);
 
@@ -150,8 +217,8 @@ export function ensureNodeAt(project: Project, point: Point, tolerance: number):
   }
   const node: Node = {
     id: nextId("N", project.nodes.map((n) => n.id)),
-    x: point.x,
-    y: point.y,
+    x: cleanCoordinate(point.x),
+    y: cleanCoordinate(point.y),
   };
   project.nodes.push(node);
   return node;
@@ -526,8 +593,8 @@ export function setMemberAngleAtNode(
   const length = Math.hypot(other.x - node.x, other.y - node.y);
   if (length === 0) return;
   const dir = angleToDirection(angleDeg);
-  other.x = node.x + length * dir.x;
-  other.y = node.y + length * dir.y;
+  other.x = cleanCoordinate(node.x + length * dir.x);
+  other.y = cleanCoordinate(node.y + length * dir.y);
 }
 
 /** Set a node position without merging coincident nodes (used during drags). */
@@ -617,18 +684,36 @@ export function mergeCoincidentNodes(project: Project, epsilon = 1e-6): void {
 }
 
 /**
- * Move a node. If another node already sits at the target position, the two
- * nodes are merged so there can never be two nodes at the same position.
+ * Merge every other node coincident with `nodeId` (within `epsilon`) into
+ * `nodeId` itself. The moved/dragged node survives, absorbing supports, loads,
+ * members and rigid groups from the merged node(s).
+ */
+export function mergeNodeIntoCoincident(
+  project: Project,
+  nodeId: string,
+  epsilon = 1e-6,
+): void {
+  const keep = project.nodes.find((n) => n.id === nodeId);
+  if (!keep) return;
+  keep.x = cleanCoordinate(keep.x);
+  keep.y = cleanCoordinate(keep.y);
+  const mergeIds = project.nodes
+    .filter((n) => n.id !== nodeId && distance(keep, n) <= epsilon)
+    .map((n) => n.id);
+  for (const id of mergeIds) mergeNodes(project, nodeId, id);
+}
+
+/**
+ * Move a node. If one or more other nodes already sit at the target position,
+ * they are merged into the moved node so there can never be two nodes at the
+ * same position.
  */
 export function moveNode(project: Project, nodeId: string, x: number, y: number): string {
   const node = project.nodes.find((n) => n.id === nodeId);
   if (!node) return nodeId;
-  node.x = x;
-  node.y = y;
-  const other = project.nodes.find(
-    (n) => n.id !== nodeId && Math.hypot(n.x - x, n.y - y) <= 1e-6,
-  );
-  if (other) mergeNodes(project, nodeId, other.id);
+  node.x = cleanCoordinate(x);
+  node.y = cleanCoordinate(y);
+  mergeNodeIntoCoincident(project, nodeId);
   return nodeId;
 }
 

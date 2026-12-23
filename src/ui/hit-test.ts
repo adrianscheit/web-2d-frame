@@ -117,9 +117,14 @@ export function hitDeformedMember(
   return best;
 }
 
-export function nearestNodeDistance(project: Project, point: Point): number | null {
+export function nearestNodeDistance(
+  project: Project,
+  point: Point,
+  excludeNodeId?: string,
+): number | null {
   let best: number | null = null;
   for (const node of project.nodes) {
+    if (node.id === excludeNodeId) continue;
     const d = Math.hypot(node.x - point.x, node.y - point.y);
     if (best === null || d < best) best = d;
   }

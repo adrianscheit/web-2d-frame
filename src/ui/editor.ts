@@ -31,6 +31,7 @@ export type Tool =
   | "support"
   | "nodal-load"
   | "member-load"
+  | "move-node"
   | "delete";
 
 export interface RigidGroupSelection {
@@ -51,6 +52,7 @@ export interface EditorHost {
   getResults(): SolverResult | null;
   mutate(fn: (project: Project) => void): void;
   commitNodeMove(nodeId: string, original: { x: number; y: number }): void;
+  moveNodeTo(nodeId: string, x: number, y: number): void;
   onSelectionChanged(nodeId: string | null, memberId: string | null): void;
   onToolChanged(tool: Tool): void;
   onStatus(text: string): void;
@@ -97,6 +99,8 @@ export class Editor {
   private drawStart: editing.Point | null = null;
   /** True after the first click of click-click member drawing (awaiting end point). */
   private memberPendingClick = false;
+  /** Source node selected for the Move Node tool (awaiting a destination click). */
+  private moveSourceId: string | null = null;
   private dragNode: {
     nodeId: string;
     original: { x: number; y: number };
@@ -209,16 +213,31 @@ export class Editor {
     return pixels / this.camera.scale;
   }
 
-  /** Snap is always enabled: existing vertices first, then the adaptive grid. */
-  private snapPoint(world: editing.Point): editing.Point {
+  /** Resolve snap targets: existing vertices first, then the adaptive grid. */
+  private snapResult(world: editing.Point, excludeNodeId?: string): editing.SnapResult {
     const project = this.host.getProject();
-    const node = editing.findNodeNear(project, world, this.tolerance(12));
-    if (node) return { x: node.x, y: node.y };
-    const step = this.camera.gridStep();
-    return {
-      x: Math.round(world.x / step) * step,
-      y: Math.round(world.y / step) * step,
-    };
+    return editing.snapPointForEdit(
+      project,
+      world,
+      this.tolerance(12),
+      this.camera.gridStep(),
+      excludeNodeId,
+    );
+  }
+
+  /** Snap is always enabled: existing vertices first, then the adaptive grid. */
+  private snapPoint(world: editing.Point, excludeNodeId?: string): editing.Point {
+    return this.snapResult(world, excludeNodeId).point;
+  }
+
+  /** Keep hover highlighting and the cursor in sync with the resolved pointer target. */
+  private setHover(nodeId: string | null, memberId: string | null): void {
+    const changed = nodeId !== this.hoveredNodeId || memberId !== this.hoveredMemberId;
+    this.hoveredNodeId = nodeId;
+    this.hoveredMemberId = memberId;
+    this.canvas.style.cursor =
+      this.tool === "pan" ? "grab" : nodeId || memberId ? "pointer" : "default";
+    if (changed) this.requestRender();
   }
 
   /** Resolve a canvas click to the model node/member that owns it. */
@@ -418,6 +437,45 @@ export class Editor {
       return;
     }
 
+    if (this.tool === "move-node") {
+      if (!this.moveSourceId) {
+        const node = hitNode(project, world, this.camera, 12);
+        if (!node) {
+          this.host.onStatus(
+            "Move node: click a node to move, then click its new position. Esc cancels.",
+          );
+          return;
+        }
+        this.moveSourceId = node.id;
+        this.setSelection(node.id, null);
+        this.host.onStatus("Move node: click the destination point. Esc cancels.");
+        this.requestRender();
+        return;
+      }
+      const source = project.nodes.find((n) => n.id === this.moveSourceId);
+      if (!source) {
+        this.moveSourceId = null;
+        this.liveDraw = null;
+        this.host.onStatus("Move node: click a node to move. Esc cancels.");
+        this.requestRender();
+        return;
+      }
+      const target = this.snapPoint(world, source.id);
+      if (editing.distance(source, target) <= this.tolerance(6)) {
+        this.host.onStatus("Click a different point to move the node. Esc cancels.");
+        return;
+      }
+      const nodeId = source.id;
+      this.moveSourceId = null;
+      this.liveDraw = null;
+      this.setHover(null, null);
+      this.setTool("select");
+      this.setSelection(nodeId, null);
+      this.host.moveNodeTo(nodeId, target.x, target.y);
+      this.requestRender();
+      return;
+    }
+
     if (this.tool === "delete") {
       const target = this.hitModelTarget(project, world);
       if (target.memberId) {
@@ -467,7 +525,7 @@ export class Editor {
     if (this.tool === "support") {
       const kind = this.host.getSupportKind();
       // Clicking an existing node places the support on it.
-      const existingNode = hitNode(project, world, this.camera, 16);
+      const existingNode = hitNode(project, world, this.camera, 12);
       if (existingNode) {
         this.host.mutate((p) => {
           const node = p.nodes.find((n) => n.id === existingNode.id);
@@ -532,7 +590,8 @@ export class Editor {
         this.dragSupport.moved = true;
         this.host.onStatus("Dragging support — drop it on a node or member to move it.");
       }
-      const end = this.snapPoint(world);
+      const snap = this.snapResult(world);
+      const end = snap.point;
       const length = editing.distance(this.dragSupport.original, end);
       const angleDeg = directionToAngle(
         end.x - this.dragSupport.original.x,
@@ -543,8 +602,9 @@ export class Editor {
         to: end,
         length,
         angleDeg,
-        nearestDistance: nearestNodeDistance(project, end),
+        nearestDistance: nearestNodeDistance(project, end, this.dragSupport.nodeId),
       };
+      this.setHover(snap.node?.id ?? null, null);
       this.requestRender();
       return;
     }
@@ -559,14 +619,40 @@ export class Editor {
         if (movedPx < 4) return;
         this.dragNode.moved = true;
       }
-      const snapped = this.snapPoint(world);
-      editing.setNodePosition(project, this.dragNode.nodeId, snapped.x, snapped.y);
+      // Exclude the dragged node itself so it never snaps to its own old spot;
+      // another node under the pointer is highlighted as the merge target.
+      const snap = this.snapResult(world, this.dragNode.nodeId);
+      editing.setNodePosition(project, this.dragNode.nodeId, snap.point.x, snap.point.y);
+      this.setHover(snap.node?.id ?? null, null);
       this.requestRender();
       return;
     }
 
+    if (this.tool === "move-node" && this.moveSourceId) {
+      const source = project.nodes.find((n) => n.id === this.moveSourceId);
+      if (source) {
+        const snap = this.snapResult(world, source.id);
+        const end = snap.point;
+        const length = editing.distance(source, end);
+        const angleDeg = directionToAngle(end.x - source.x, end.y - source.y);
+        this.liveDraw = {
+          from: { x: source.x, y: source.y },
+          to: end,
+          length,
+          angleDeg,
+          nearestDistance: nearestNodeDistance(project, end, source.id),
+        };
+        this.setHover(snap.node?.id ?? null, null);
+        this.requestRender();
+        return;
+      }
+      this.moveSourceId = null;
+      this.liveDraw = null;
+    }
+
     if (this.drawStart) {
-      const end = this.snapPoint(world);
+      const snap = this.snapResult(world);
+      const end = snap.point;
       const length = editing.distance(this.drawStart, end);
       const angleDeg = directionToAngle(end.x - this.drawStart.x, end.y - this.drawStart.y);
       this.liveDraw = {
@@ -576,43 +662,23 @@ export class Editor {
         angleDeg,
         nearestDistance: nearestNodeDistance(project, end),
       };
+      this.setHover(snap.node?.id ?? null, null);
       this.requestRender();
+      return;
+    }
+
+    // Snapping tools show exactly what a click will snap to (node-first), not
+    // unrelated selectable members; other tools show their click/selection target.
+    if (this.tool === "member" || this.tool === "support" || this.tool === "move-node") {
+      const snap = this.snapResult(world);
+      this.setHover(snap.node?.id ?? null, null);
       return;
     }
 
     // Hovering resolves supports/loads to their owning node or member.
     // Selection highlighting is available on every ribbon tab.
-    let hoverNodeId: string | null = null;
-    let hoverMemberId: string | null = null;
-    const node = hitNode(project, world, this.camera, 12);
-    if (node) {
-      hoverNodeId = node.id;
-    } else {
-      const support = hitSupport(project, world, this.camera, 16);
-      if (support) {
-        hoverNodeId = support.nodeId;
-      } else {
-        const load = hitLoad(project, world, this.camera, 8);
-        if (load) {
-          if (load.kind === "nodal") hoverNodeId = load.nodeId;
-          else hoverMemberId = load.memberId;
-        } else {
-          const arc = hitRigidArc(project, world, this.camera, 6);
-          if (arc) {
-            hoverNodeId = arc.nodeId;
-          } else {
-            const member = hitMember(project, world, this.camera, 8);
-            if (member) hoverMemberId = member.member.id;
-          }
-        }
-      }
-    }
-    const changed = hoverNodeId !== this.hoveredNodeId || hoverMemberId !== this.hoveredMemberId;
-    this.hoveredNodeId = hoverNodeId;
-    this.hoveredMemberId = hoverMemberId;
-    this.canvas.style.cursor =
-      this.tool === "pan" ? "grab" : hoverNodeId || hoverMemberId ? "pointer" : "default";
-    if (changed) this.requestRender();
+    const target = this.hitModelTarget(project, world);
+    this.setHover(target.nodeId, target.memberId);
   };
 
   private onPointerUp = (event: PointerEvent) => {
@@ -650,7 +716,14 @@ export class Editor {
     if (this.dragNode) {
       const drag = this.dragNode;
       this.dragNode = null;
-      if (drag.moved) this.host.commitNodeMove(drag.nodeId, drag.original);
+      if (drag.moved) {
+        // Re-snap from the release position so a drop directly on another node
+        // deterministically lands on it and merges.
+        const project = this.host.getProject();
+        const snapped = this.snapPoint(this.worldPoint(event), drag.nodeId);
+        editing.setNodePosition(project, drag.nodeId, snapped.x, snapped.y);
+        this.host.commitNodeMove(drag.nodeId, drag.original);
+      }
       this.requestRender();
       return;
     }
@@ -688,9 +761,7 @@ export class Editor {
 
 
   private onPointerLeave = () => {
-    this.hoveredNodeId = null;
-    this.hoveredMemberId = null;
-    this.requestRender();
+    this.setHover(null, null);
   };
 
   private onWheel = (event: WheelEvent) => {
@@ -729,7 +800,9 @@ export class Editor {
     else if (nodeId) this.setSelection(nodeId, null);
     else this.setSelection(null, null);
     this.host.openContextMenu(event.clientX, event.clientY, {
-      world,
+      // Adding a node/support/load snaps to an existing node first, then the
+      // grid (never raw float screen→world coords). Splitting uses the raw point.
+      world: memberId ? world : this.snapPoint(world),
       nodeId,
       memberId,
       supportKind: support?.kind ?? null,
@@ -756,6 +829,7 @@ export class Editor {
       this.drawStart = null;
       this.memberPendingClick = false;
       this.liveDraw = null;
+      this.moveSourceId = null;
       if (this.tool !== "select") this.setTool("select");
       this.setSelection(null, null);
       this.host.onStatus("Select tool");
@@ -792,6 +866,10 @@ export class Editor {
     this.drawStart = null;
     this.memberPendingClick = false;
     this.liveDraw = null;
+    // Move Node uses the current node selection as its source when available.
+    this.moveSourceId = tool === "move-node" ? this.selectedNodeId : null;
+    this.hoveredNodeId = null;
+    this.hoveredMemberId = null;
     this.canvas.style.cursor = tool === "pan" ? "grab" : "default";
     this.host.onToolChanged(tool);
     this.requestRender();

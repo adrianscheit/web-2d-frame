@@ -299,10 +299,11 @@ test("context menu, Draw/Edit selection and undo/redo", async ({ page }) => {
   await expect(menu).toBeHidden();
   await expect(page.locator("#status-bar")).toContainText("1 supports");
 
-  // Select is the implicit default tool (no ribbon button); no separate Move Node tool.
+  // Select is the implicit default tool (no ribbon button); Move Node is the Edit tool.
   await expect(page.locator('[data-tool="select"]')).toHaveCount(0);
   await expect(page.locator('[data-tool="pan"]')).toHaveCount(0);
   await expect(page.locator('[data-tool="move"]')).toHaveCount(0);
+  await expect(page.locator('[data-tool="move-node"]')).toHaveCount(1);
   await page.locator('[data-action="undo"]').click();
   await expect(page.locator("#status-bar")).toContainText("0 supports");
   await page.locator('[data-action="redo"]').click();
@@ -342,6 +343,7 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(ribbon.locator('[data-tool="rigid-remove"]')).toHaveCount(0);
   await expect(ribbon).not.toContainText("Family");
   await expect(ribbon.locator('[data-tool="move"]')).toHaveCount(0);
+  await expect(ribbon.locator('[data-tool="move-node"]')).toHaveCount(1);
   await expect(ribbon.locator('[data-toggle="grid"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-toggle="labels"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-toggle="loads"]')).toHaveCount(0);
@@ -536,7 +538,7 @@ test("clicking the active function again returns to Select", async ({ page }) =>
   await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
 
-  for (const tool of ["member", "support", "nodal-load", "member-load", "delete"]) {
+  for (const tool of ["member", "support", "nodal-load", "member-load", "move-node", "delete"]) {
     const button = page.locator(`[data-tool="${tool}"]`);
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -928,5 +930,91 @@ test("File menu imports materials and sections from another project file", async
   );
   await sectionsModal.getByRole("button", { name: "Done" }).click();
   await expect(sectionsModal).toBeHidden();
+});
+
+test("Move Node tool moves a selected node by click and merges nodes", async ({ page }) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const panel = page.locator("#properties-panel");
+  const status = page.locator("#status-bar");
+
+  // Draw a horizontal member between two grid points.
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy, { steps: 5 });
+  await page.mouse.up();
+  await expect(status).toContainText("2 nodes · 1 members");
+
+  // Select the left node, then move it by clicking a destination with Move Node.
+  await page.keyboard.press("Escape");
+  await page.mouse.click(cx - 160, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
+  await page.locator('[data-tool="move-node"]').click();
+  await expect(page.locator('[data-tool="move-node"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(status).toContainText("Move node: click the destination point");
+  await page.mouse.click(cx - 160, cy - 80);
+  await expect(status).toContainText("Node moved");
+  await expect(page.locator('[data-tool="move-node"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
+  await expect(panel.locator('[data-prop="node-x"]')).toHaveValue("-2");
+  await expect(panel.locator('[data-prop="node-y"]')).toHaveValue("1");
+  const xValue = await panel.locator('[data-prop="node-x"]').inputValue();
+  const yValue = await panel.locator('[data-prop="node-y"]').inputValue();
+  expect(xValue.length).toBeLessThan(12);
+  expect(yValue.length).toBeLessThan(12);
+
+  // Undo restores the node position.
+  await page.keyboard.press("Control+z");
+  await expect(status).toContainText("2 nodes · 1 members");
+
+  // Without a selection: click a node to move, then click the other node to merge.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-tool="move-node"]').click();
+  await expect(status).toContainText("Move node: click a node to move");
+  await page.mouse.click(cx + 160, cy);
+  await expect(status).toContainText("Move node: click the destination point");
+  await page.mouse.click(cx - 160, cy);
+  await expect(status).toContainText("1 nodes");
+  await expect(status).toContainText("0 members");
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
+});
+
+test("drag and drop onto another node merges nodes and keeps selection", async ({ page }) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="draw"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const box = await page.locator("#viewport").boundingBox();
+  if (!box) throw new Error("Canvas has no bounding box");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const panel = page.locator("#properties-panel");
+  const status = page.locator("#status-bar");
+
+  await page.locator('[data-tool="member"]').click();
+  await page.mouse.move(cx - 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 160, cy, { steps: 5 });
+  await page.mouse.up();
+  await expect(status).toContainText("2 nodes · 1 members");
+
+  await page.keyboard.press("Escape");
+  // Drag the right node onto the left node: they merge and the dragged node
+  // (still selected) survives.
+  await page.mouse.move(cx + 160, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx - 160, cy, { steps: 8 });
+  await page.mouse.up();
+  await expect(status).toContainText("1 nodes");
+  await expect(status).toContainText("0 members");
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
 });
 

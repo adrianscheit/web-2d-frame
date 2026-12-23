@@ -271,11 +271,38 @@ async function commitNodeMove(nodeId: string, original: { x: number; y: number }
   }
   // Moving a node is a model edit: return to Draw / Edit from read-only tabs.
   if (activeTab !== "draw") setActiveTab("draw");
-  // Nodes at the same position are merged automatically.
-  editing.mergeCoincidentNodes(project);
+  // Nodes at the same position are merged into the dragged node, so its id and
+  // selection stay valid and supports/loads/members are preserved.
+  editing.mergeNodeIntoCoincident(project, nodeId);
   history.push(before);
   markDirty();
   refresh();
+}
+
+/** Move a node to a point chosen with the Move Node tool (asks before clearing results). */
+async function moveNodeTo(nodeId: string, x: number, y: number): Promise<void> {
+  const before = structuredClone(project);
+  if (project.results) {
+    const ok = await confirmDialog(
+      modalHost,
+      "Clear results?",
+      "Moving a node will clear the current results. Continue?",
+      "Move & clear",
+      "Cancel",
+    );
+    if (!ok) {
+      setStatus("Move cancelled");
+      editor.requestRender();
+      return;
+    }
+    delete project.results;
+  }
+  if (activeTab !== "draw") setActiveTab("draw");
+  editing.moveNode(project, nodeId, x, y);
+  history.push(before);
+  markDirty();
+  refresh();
+  setStatus("Node moved");
 }
 
 function undo(): void {
@@ -354,9 +381,12 @@ function setSupportAt(nodeId: string, kind: SupportKind): void {
   });
 }
 
+/** Context-menu points are already snapped; only exact coincidence should merge/split. */
+const SNAPPED_POINT_TOLERANCE = 1e-6;
+
 function addSupportAtPoint(point: { x: number; y: number }, kind: SupportKind): void {
   void mutateProject((p) => {
-    const node = editing.ensureNodeAt(p, point, 0.05);
+    const node = editing.ensureNodeAt(p, point, SNAPPED_POINT_TOLERANCE);
     node.support = kind;
   });
 }
@@ -404,14 +434,14 @@ function breakRigidGroupAt(nodeId: string): void {
 
 function addNodeAtPoint(point: { x: number; y: number }): void {
   void mutateProject((p) => {
-    editing.ensureNodeAt(p, point, 0.05);
+    editing.ensureNodeAt(p, point, SNAPPED_POINT_TOLERANCE);
   });
 }
 
 function addNodalLoadAtPoint(point: { x: number; y: number }): void {
   let nodeId: string | null = null;
   void mutateProject((p) => {
-    nodeId = editing.ensureNodeAt(p, point, 0.05).id;
+    nodeId = editing.ensureNodeAt(p, point, SNAPPED_POINT_TOLERANCE).id;
   }).then(() => {
     if (nodeId) void editNodalLoad(nodeId);
   });
@@ -513,6 +543,9 @@ const editorHost: EditorHost = {
   },
   commitNodeMove: (nodeId, original) => {
     void commitNodeMove(nodeId, original);
+  },
+  moveNodeTo: (nodeId, x, y) => {
+    void moveNodeTo(nodeId, x, y);
   },
   onSelectionChanged: (nodeId, memberId) => {
     if (memberId) setStatus("Selected member");
@@ -901,6 +934,15 @@ const ribbonCallbacks: RibbonCallbacks = {
       const nodeId = editor.selectedNodeId;
       editor.setTool("select");
       void editNodalLoad(nodeId);
+      return;
+    }
+    if (tool === "move-node") {
+      editor.setTool("move-node");
+      setStatus(
+        editor.selectedNodeId
+          ? "Move node: click the destination point. Esc cancels."
+          : "Move node: click a node to move, then click its new position. Esc cancels.",
+      );
       return;
     }
     editor.setTool(tool);

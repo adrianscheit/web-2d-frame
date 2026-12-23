@@ -4,6 +4,7 @@ import {
   addPairToRigidGroup,
   addToRigidGroup,
   breakRigidGroup,
+  cleanCoordinate,
   countLibraryConflicts,
   createRigidGroup,
   createRigidGroupFromMembers,
@@ -14,6 +15,7 @@ import {
   materialOrigin,
   memberLoadValues,
   mergeCoincidentNodes,
+  mergeNodeIntoCoincident,
   mergeProjectLibrary,
   moveNode,
   nextId,
@@ -27,6 +29,8 @@ import {
   setMemberLoad,
   setMemberUdl,
   setRigidGroups,
+  snapPointForEdit,
+  snapToStep,
   splitMember,
   usedMaterialIds,
   usedSectionTypeIds,
@@ -548,5 +552,136 @@ describe("removeNode merging collinear matching members", () => {
     expect(p.members).toHaveLength(2);
     const pairs = p.members.map((m) => [m.nodeI, m.nodeJ].sort().join("|")).sort();
     expect(pairs).toEqual(["n1|n3", "n4|n5"]);
+  });
+});
+
+describe("snapping and clean coordinates", () => {
+  test("snapToStep returns clean decimals for noisy grid steps", () => {
+    expect(snapToStep(0.30000000000000004, 0.1)).toBe(0.3);
+    expect(snapToStep(0.15000000000000002, 0.05)).toBe(0.15);
+    expect(snapToStep(0.6000000000000001, 0.2)).toBe(0.6);
+    // Avoids the v/step half-step mis-rounding (0.3 / 0.2 = 1.4999999999999998).
+    expect(snapToStep(0.3, 0.2)).toBe(0.4);
+    expect(snapToStep(-0.0000001, 0.1)).toBe(0);
+    expect(Object.is(snapToStep(-0.0000001, 0.1), 0)).toBe(true);
+    expect(snapToStep(13, 5)).toBe(15);
+    expect(snapToStep(2.9999999999999996, 1)).toBe(3);
+  });
+
+  test("cleanCoordinate rounds to nanometre precision and normalizes -0", () => {
+    expect(cleanCoordinate(0.09999999999999998)).toBe(0.1);
+    expect(cleanCoordinate(0.30000000000000004)).toBe(0.3);
+    expect(cleanCoordinate(-1e-12)).toBe(0);
+    expect(Object.is(cleanCoordinate(-1e-12), 0)).toBe(true);
+    expect(cleanCoordinate(1.234567891234)).toBe(1.234567891);
+  });
+
+  test("snapPointForEdit prefers a node over the grid even with float noise", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0.09999999999999998, 0.2);
+    const result = snapPointForEdit(p, { x: 0.1, y: 0.2 }, 0.12, 0.1);
+    expect(result.target).toBe("node");
+    expect(result.node?.id).toBe("n1");
+    expect(result.point.x).toBe(0.09999999999999998);
+    expect(result.point.y).toBe(0.2);
+  });
+
+  test("snapPointForEdit falls back to cleaned grid and can exclude a node", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0.3, 0.1);
+    expect(snapPointForEdit(p, { x: 0.3, y: 0.1 }, 0.12, 0.2)).toMatchObject({
+      target: "node",
+      node: { id: "n1" },
+    });
+    const excluded = snapPointForEdit(p, { x: 0.3, y: 0.1 }, 0.12, 0.2, "n1");
+    expect(excluded.target).toBe("grid");
+    expect(excluded.node).toBeNull();
+    const grid = snapPointForEdit(
+      makeProject(),
+      { x: 0.30000000000000004, y: -0.0000001 },
+      0.12,
+      0.1,
+    );
+    expect(grid.point).toEqual({ x: 0.3, y: 0 });
+    expect(Object.is(grid.point.y, 0)).toBe(true);
+  });
+
+  test("addMemberBetween reuses a float-drifted node when given a grid point", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0.30000000000000004, 0.1);
+    const member = addMemberBetween(
+      p,
+      { x: 0, y: 0 },
+      { x: 0.3, y: 0.1 },
+      "steel-S235",
+      "HEA200",
+      0.01,
+    );
+    expect(member).not.toBeNull();
+    expect([member!.nodeI, member!.nodeJ]).toContain("n1");
+    expect(p.nodes.filter((n) => Math.abs(n.x - 0.3) < 1e-9)).toHaveLength(1);
+  });
+
+  test("new/split/rotated/moved coordinates are cleaned", () => {
+    const p = makeProject();
+    const node = ensureNodeAt(p, { x: 0.09999999999999998, y: 0.30000000000000004 }, 0.01);
+    expect(node.x).toBe(0.1);
+    expect(node.y).toBe(0.3);
+
+    const beam = simplySupportedBeam(4);
+    const split = splitMember(beam, "m1", { x: 0.30000000000000004, y: 0 });
+    expect(split.x).toBe(0.3);
+
+    const q = makeProject();
+    addNode(q, "n1", 0, 0);
+    addNode(q, "n2", 4, 0);
+    addMember(q, "m1", "n1", "n2");
+    setMemberAngleAtNode(q, "n1", "m1", 120);
+    const n2 = q.nodes.find((n) => n.id === "n2")!;
+    expect(n2.x).toBe(-2);
+    expect(n2.y).toBe(3.464101615);
+
+    const r = makeProject();
+    addNode(r, "n1", 0.30000000000000004, 0.1);
+    moveNode(r, "n1", 0.09999999999999998, 0.2);
+    expect(r.nodes[0]!.x).toBe(0.1);
+    expect(r.nodes[0]!.y).toBe(0.2);
+  });
+
+  test("mergeNodeIntoCoincident keeps the moved node regardless of array order", () => {
+    for (const movedFirst of [true, false]) {
+      const p = makeProject();
+      if (movedFirst) {
+        addNode(p, "moved", 0, 0);
+        addNode(p, "target", 4, 0);
+      } else {
+        addNode(p, "target", 4, 0);
+        addNode(p, "moved", 0, 0);
+      }
+      addNode(p, "other", 8, 0);
+      addMember(p, "m1", "moved", "other");
+      addSupport(p, "target", "fixed");
+      p.nodes.find((n) => n.id === "moved")!.load = { fx: 100, fy: 0, mz: 0 };
+      moveNode(p, "moved", 4, 0);
+      expect(p.nodes.some((n) => n.id === "moved")).toBe(true);
+      expect(p.nodes.some((n) => n.id === "target")).toBe(false);
+      const moved = p.nodes.find((n) => n.id === "moved")!;
+      expect(moved.support).toBe("fixed");
+      expect(moved.load).toEqual({ fx: 100, fy: 0, mz: 0 });
+      expect(p.members).toHaveLength(1);
+      expect(p.members[0]!.nodeI).toBe("moved");
+    }
+  });
+
+  test("mergeNodeIntoCoincident merges multiple coincident nodes into the moved one", () => {
+    const p = makeProject();
+    addNode(p, "moved", 0, 0);
+    addNode(p, "a", 4, 0);
+    addNode(p, "b", 4, 0);
+    addNode(p, "c", 4, 0);
+    mergeNodeIntoCoincident(p, "moved");
+    expect(p.nodes).toHaveLength(4);
+    moveNode(p, "moved", 4, 0);
+    expect(p.nodes.map((n) => n.id)).toEqual(["moved"]);
   });
 });

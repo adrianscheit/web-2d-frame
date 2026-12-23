@@ -59,7 +59,7 @@ src/
 
 * **Simplified Ribbon menu** (MS Word/Outlook style):
   * **File:** New, Load, Save, **Project Options** (display units, gravity constant $g$, and self-weight toggle — enabled by default and saved per project), separate **Materials** and **Sections** library dialogs (used items marked, built-in items editable as customized overrides), and **Import Materials/Sections** from another project file.
-  * **Draw / Edit:** implicit Select default (nodes draggable by default; pan via middle mouse/Space/two-finger touch), Members (drag or click-click with live preview), Properties (Material + Section defaults, connected members with editable angles at nodes, read-only rigid-group angles, rigid-group editing), Support (existing nodes, or creates a new node at the clicked point), Loads (nodal on nodes and member loads on members, with angle/distribution), history, view. Grid/labels/loads are always shown; Esc cancels and returns to Select; invalid clicks in a tool are ignored.
+  * **Draw / Edit:** implicit Select default (nodes draggable by default; pan via middle mouse/Space/two-finger touch), Members (drag or click-click with live preview), Properties (Material + Section defaults, connected members with editable angles at nodes, read-only rigid-group angles, rigid-group editing), Support (existing nodes, or creates a new node at the clicked point), Loads (nodal on nodes and member loads on members, with angle/distribution), history, view. Grid/labels/loads are always shown; Esc cancels and returns to Select; invalid clicks in a tool are ignored. Nodes are dragged in Select; the **Move Node** Edit tool moves a selected node (or one clicked after activating the tool) to the next clicked point, snapping to existing nodes first and then the grid; dropping/moving a node onto another node merges them.
   * **Solver:** Run solver and progress modal.
   * **Results:** Reactions are always visible with results. The Diagrams selector offers $N$, $T$, $M$, Displacement, Deformed Shape (default) and Indicative Checks (there is no "None" option and no separate Reactions toggle). Displacement diagrams are sampled from the exact Euler–Bernoulli elastic curve stored per member. Indicative checks are shown directly on member labels as colorized multi-line text (educational only — NOT a full Eurocode design check), with no dialog or table.
 * **Selection & Properties panel:** Click-select and drag-pan work on **every tab** (click a node/member to select, drag a node to move it, drag empty canvas to pan; Esc returns to Select). The left Properties panel is visible on every tab whenever a node or member is selected and hidden when nothing is selected; it always uses the same editable Draw / Edit style (editing from File / Results asks before clearing results and returns to Draw / Edit). When results exist, a results section is shown on top of the model properties: selected members show summary values, end forces, indicative checks and larger inline diagrams for $N$, $T$, $M$ and displacement with axis/min/max labels and hover tooltips for sampled values; selected nodes show reactions, displacements and connected member end forces.
@@ -83,6 +83,7 @@ src/
 * **Bun-first, single builder:** Prefer **Bun** for package management, scripts, local dev server, and unit tests (`bun test`). If `bun build` hits limitations for static bundling (e.g., WebWorker assets), switch **entirely** to a single alternative builder — do not maintain two builders.
 * **E2E tests:** Simple **Playwright** E2E tests running directly against `bun run dev` / `serve` / `start`.
 * **Language:** English is the only UI language in MVP.
+* Try to keep the answers in BLUF and short answers if possible to make it accurate
 
 ## 9. Eurocode Scope & Disclaimer
 
@@ -92,5 +93,4 @@ src/
 ## 10. Out of Scope for MVP
 
 * Cloud sync (Google Drive / OneDrive / Dropbox) and Cloudflare backend integration.
-* Linear/continuous supports along members.
 * Non-uniform/trapezoidal distributed loads beyond MVP scope.
