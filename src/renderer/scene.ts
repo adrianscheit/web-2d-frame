@@ -202,6 +202,34 @@ export function dimensionGuidesForPoint(
   return guides;
 }
 
+/**
+ * Screen-space label anchor placed right next to `anchor` (the snapped point)
+ * and slightly off the line toward `other`, so the label stays beside the
+ * snapped point and remains visible at any zoom level.
+ */
+function nearPointLabelPosition(anchor: Vec2, other: Vec2, camera: Camera): Vec2 {
+  const a = camera.worldToScreen(anchor);
+  const o = camera.worldToScreen(other);
+  const dx = o.x - a.x;
+  const dy = o.y - a.y;
+  const len = Math.hypot(dx, dy);
+  const ux = len > 1e-6 ? dx / len : 1;
+  const uy = len > 1e-6 ? dy / len : 0;
+  // Perpendicular offset: keep horizontal labels above the line and vertical
+  // labels to its right.
+  let perpX = -uy;
+  let perpY = ux;
+  if (perpY > 1e-6 || (Math.abs(perpY) <= 1e-6 && perpX < 0)) {
+    perpX = -perpX;
+    perpY = -perpY;
+  }
+  const labelScreen = {
+    x: a.x + ux * 12 + perpX * 11,
+    y: a.y + uy * 12 + perpY * 11,
+  };
+  return camera.screenToWorld(labelScreen);
+}
+
 function buildDimensionGuides(input: SceneInput, liveDraw: LiveDraw): Primitive[] {
   const { project, camera } = input;
   const primitives: Primitive[] = [];
@@ -219,18 +247,13 @@ function buildDimensionGuides(input: SceneInput, liveDraw: LiveDraw): Primitive[
       ) {
         primitives.push({ kind: "line", a: guide.node, b: guide.projected, color, width: 1 });
       }
-      const mid = {
-        x: (guide.point.x + guide.projected.x) / 2,
-        y: (guide.point.y + guide.projected.y) / 2,
-      };
-      const horizontal = Math.abs(guide.point.y - guide.projected.y) <= DIMENSION_EPSILON;
-      const labelPosition = horizontal
-        ? { x: mid.x, y: mid.y + px(camera, 11) }
-        : { x: mid.x + px(camera, 11), y: mid.y };
+      // Anchor the label next to the snapped point (not mid-line) so it stays
+      // visible next to the cursor even when zoomed in.
+      const labelPosition = nearPointLabelPosition(guide.point, guide.projected, camera);
       primitives.push(
         text(labelPosition, guide.label, "#475569", {
           size: 10,
-          align: horizontal ? "center" : "left",
+          align: "center",
         }),
       );
     }
@@ -474,10 +497,12 @@ export function buildScene(input: SceneInput): Primitive[] {
       primitives.push({ kind: "line", a: from, b: to, color: COLORS.preview, width: 2 });
     }
     if (input.liveDraw.dimensionText !== false) {
-      const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+      // Anchor the length label next to the snapped end point (`to`) so it
+      // stays visible there even when zoomed in.
+      const labelPosition = nearPointLabelPosition(to, from, camera);
       primitives.push(
         text(
-          { x: mid.x, y: mid.y + px(camera, 16) },
+          labelPosition,
           `L=${length.toFixed(3)} m  ∠${angleDeg.toFixed(1)}°` +
             (nearestDistance !== null ? `  d=${nearestDistance.toFixed(3)} m` : ""),
           "#0f172a",

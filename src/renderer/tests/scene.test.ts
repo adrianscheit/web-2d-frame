@@ -381,4 +381,46 @@ describe("member drawing auto-dimensions", () => {
       snapped.filter((p): p is TextPrimitive => p.kind === "text" && p.text.includes("L=")),
     ).toHaveLength(1);
   });
+
+  test("auto-dimension and length labels stay close to the snapped point at any zoom", () => {
+    const project = gridNodesProject();
+    for (const scale of [80, 800]) {
+      const camera = testCamera();
+      camera.scale = scale;
+      const input: SceneInput = {
+        project,
+        camera,
+        showGrid: false,
+        selectedNodeId: null,
+        selectedMemberId: null,
+        hoveredNodeId: null,
+        hoveredMemberId: null,
+        hoveredRigidArc: null,
+        validation: null,
+        liveDraw: {
+          from: { x: -100, y: 0 },
+          to: { x: 0, y: 0 },
+          length: 100,
+          angleDeg: 0,
+          nearestDistance: null,
+          fromGrid: false,
+          toGrid: true,
+          dimensionGuides: true,
+        },
+        results: null,
+        diagramMode: "deformed",
+        deformationScale: 1,
+        showLabels: false,
+        showLoads: false,
+      };
+      const texts = buildScene(input).filter((p): p is TextPrimitive => p.kind === "text");
+      const pointScreen = camera.worldToScreen({ x: 0, y: 0 });
+      const labels = texts.filter((t) => t.text.includes("L=") || /m$/.test(t.text));
+      expect(labels.length).toBeGreaterThanOrEqual(5);
+      for (const label of labels) {
+        const screen = camera.worldToScreen(label.position);
+        expect(Math.hypot(screen.x - pointScreen.x, screen.y - pointScreen.y)).toBeLessThan(60);
+      }
+    }
+  });
 });

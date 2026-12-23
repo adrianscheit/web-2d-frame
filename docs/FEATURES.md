@@ -21,7 +21,7 @@ Detailed, user-facing description of what Frame2D does. For setup, see the [READ
 
 * Grid, labels and loads are always displayed (no view toggles).
 * Labels show validation status indicators (✓ / ⚠ / ✕) and each member shows a selectable material · section label instead of technical IDs; labels sit close to the member and wrap onto multiple lines when long.
-* Live dimensions while drawing (length $L$, angle, distance to nearest node/support).
+* Live dimensions while drawing (length $L$, angle, distance to nearest node/support). Auto-dimension and length labels are anchored right next to the snapped point so they stay visible at any zoom level.
 * **Adaptive grid:** smooth pan and zoom with finer spacing steps (0.1 / 0.2 / 0.5 / 1 / 2 / 5 …) and an optional **Snap** toggle.
 * **Live validator:** dangling ends, missing supports, mechanisms and similar issues are highlighted directly in the editor.
 * **Rigid-group arcs:** hover an arc to highlight its group; drag a member to another member to create a group; drag a member onto an arc to join that group.
