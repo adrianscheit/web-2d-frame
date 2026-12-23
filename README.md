@@ -61,7 +61,7 @@ Module-by-module layout, architecture rules and coding conventions: [`AGENTS.md`
 
 * \[x\] **v0.1 — Core & Solver:** SI domain model, rigid-group DOF solver classes, WebWorker + unit tests.
 * \[x\] **v0.2 — WebGL2 Editor & Ribbon:** Adaptive grid, live dimensions, member splitting, canvas rigid-group arcs, modal dialogs, validator.
-* \[x\] **v0.3 — Results & Files:** Read-only Results view, $N/T/M$ diagrams, deformation scaling, `*_solved_<timestamp>.json` flow, Playwright E2E tests.
+* \[x\] **v0.3 — Results & Files:** Results view, $N/T/M$ diagrams, deformation scaling, `*_solved_<timestamp>.json` flow, Playwright E2E tests.
 * \[ \] **Post-MVP:** Cloud sync (Google Drive / OneDrive / Dropbox / Cloudflare free tier).
 
 ## CI & Deployment

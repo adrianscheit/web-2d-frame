@@ -72,10 +72,6 @@ export class Editor {
   tool: Tool = "select";
   diagramMode: DiagramMode = "deformed";
   deformationScale = 1;
-  /** Model editing/selection is available only in Draw / Edit. */
-  readOnly = false;
-  /** True when the read-only view is Solver / Results (allows result picking). */
-  resultsMode = false;
 
   /** Only nodes and members are selectable (supports/loads resolve to them). */
   selectedNodeId: string | null = null;
@@ -187,6 +183,7 @@ export class Editor {
     const start = performance.now();
     const project = this.host.getProject();
     const validation = validateProject(project);
+    const results = this.host.getResults();
     const scene = buildScene({
       project,
       camera: this.camera,
@@ -196,14 +193,14 @@ export class Editor {
       selectedMemberId: this.selectedMemberId,
       selectedSupportNodeId: null,
       selectedRigidGroup: null,
-      selectedResultMemberId: this.resultsMode ? this.selectedMemberId : null,
-      selectedResultReactionNodeId: this.resultsMode ? this.selectedNodeId : null,
+      selectedResultMemberId: results ? this.selectedMemberId : null,
+      selectedResultReactionNodeId: results ? this.selectedNodeId : null,
       hoveredNodeId: this.hoveredNodeId,
       hoveredMemberId: this.hoveredMemberId,
       hoveredRigidArc: null,
       validation,
       liveDraw: this.liveDraw,
-      results: this.host.getResults(),
+      results,
       diagramMode: this.diagramMode,
       deformationScale: this.deformationScale,
       showLabels: true,
@@ -356,8 +353,7 @@ export class Editor {
         startX: event.clientX,
         startY: event.clientY,
         moved: false,
-        canSelectResult:
-          this.resultsMode && this.tool === "pan" && event.button === 0 && !this.spaceDown,
+        canSelectResult: this.tool === "pan" && event.button === 0 && !this.spaceDown,
         clearSelectionIfClick: false,
       };
       this.canvas.setPointerCapture(event.pointerId);
@@ -372,8 +368,7 @@ export class Editor {
       const node = hitNode(project, world, this.camera, 12);
       if (node) {
         this.setSelection(node.id, null);
-        // Dragging a node moves it (even outside Draw / Edit; the host prompts
-        // before clearing results and switches to Draw / Edit when needed).
+        // Dragging a node moves it; the host prompts before clearing results.
         this.dragNode = {
           nodeId: node.id,
           original: { x: node.x, y: node.y },
@@ -383,33 +378,29 @@ export class Editor {
         this.canvas.setPointerCapture(event.pointerId);
         return;
       }
-      // In Solver / Results a reaction arrow picks its support node.
-      if (this.resultsMode) {
-        const results = this.host.getResults();
-        if (results) {
-          const reaction = hitReaction(project, results, world, this.camera, 10);
-          if (reaction) {
-            this.setSelection(reaction.nodeId, null);
-            return;
-          }
+      // With results, a reaction arrow picks its support node.
+      const results = this.host.getResults();
+      if (results) {
+        const reaction = hitReaction(project, results, world, this.camera, 10);
+        if (reaction) {
+          this.setSelection(reaction.nodeId, null);
+          return;
         }
       }
       const support = hitSupport(project, world, this.camera, 16);
       if (support) {
         // Clicking a support selects its node (supports are node properties).
         this.setSelection(support.nodeId, null);
-        if (!this.readOnly) {
-          const supportNode = project.nodes.find((n) => n.id === support.nodeId);
-          if (supportNode) {
-            this.dragSupport = {
-              nodeId: support.nodeId,
-              kind: support.kind,
-              original: { x: supportNode.x, y: supportNode.y },
-              moved: false,
-              startScreen: this.screenPoint(event),
-            };
-            this.canvas.setPointerCapture(event.pointerId);
-          }
+        const supportNode = project.nodes.find((n) => n.id === support.nodeId);
+        if (supportNode) {
+          this.dragSupport = {
+            nodeId: support.nodeId,
+            kind: support.kind,
+            original: { x: supportNode.x, y: supportNode.y },
+            moved: false,
+            startScreen: this.screenPoint(event),
+          };
+          this.canvas.setPointerCapture(event.pointerId);
         }
         return;
       }
@@ -433,36 +424,28 @@ export class Editor {
         this.beginSelectPan(event, false);
         return;
       }
-      const member = hitMember(project, world, this.camera, this.resultsMode ? 10 : 8);
+      const member = hitMember(project, world, this.camera, 8);
       if (member) {
         this.setSelection(null, member.member.id);
         return;
       }
-      if (this.resultsMode && this.diagramMode === "deformed") {
-        const results = this.host.getResults();
-        if (results) {
-          const deformed = hitDeformedMember(
-            project,
-            results,
-            this.deformationScale,
-            world,
-            this.camera,
-            10,
-          );
-          if (deformed) {
-            this.setSelection(null, deformed.member.id);
-            return;
-          }
+      if (results && this.diagramMode === "deformed") {
+        const deformed = hitDeformedMember(
+          project,
+          results,
+          this.deformationScale,
+          world,
+          this.camera,
+          10,
+        );
+        if (deformed) {
+          this.setSelection(null, deformed.member.id);
+          return;
         }
       }
       // Dragging empty canvas in Select mode pans the view; a stationary click
       // (no drag) clears the current selection on pointer up.
       this.beginSelectPan(event);
-      return;
-    }
-
-    if (this.readOnly) {
-      this.host.onStatus("Switch to Draw / Edit to modify the model.");
       return;
     }
 
@@ -802,17 +785,9 @@ export class Editor {
 
   private onContextMenu = (event: MouseEvent) => {
     event.preventDefault();
+    // The context menu offers the same actions on every tab; the host handles
+    // confirmation before clearing results and switching to Draw / Edit.
     const world = this.worldPoint(event);
-    if (this.readOnly) {
-      this.host.openContextMenu(event.clientX, event.clientY, {
-        world,
-        nodeId: null,
-        memberId: null,
-        supportKind: null,
-        rigidArc: null,
-      });
-      return;
-    }
     const project = this.host.getProject();
     const support = hitSupport(project, world, this.camera, 16);
     const node = support ? null : hitNode(project, world, this.camera, 12);
@@ -847,8 +822,7 @@ export class Editor {
 
   private onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
-      // Esc cancels whatever operation is active and returns to the default
-      // tool: Select in Draw / Edit, Pan in File and Solver / Results.
+      // Esc cancels whatever operation is active and returns to the Select tool.
       if (this.isTypingTarget(event.target) && event.target instanceof HTMLElement) {
         event.target.blur();
       }
@@ -871,8 +845,7 @@ export class Editor {
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
-      // Delete works on every ribbon tab; the host confirms before clearing
-      // results and switches to Draw / Edit when the model was read-only.
+      // The host confirms before clearing results.
       if (this.selectedNodeId || this.selectedMemberId) {
         event.preventDefault();
         this.deleteSelection();

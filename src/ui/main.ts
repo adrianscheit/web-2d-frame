@@ -179,11 +179,6 @@ function updateStatusBar(): void {
       ? `⚠️ ${validation.errors.length} errors, ${validation.warnings.length} warnings`
       : "✅ No issues",
     `Units: ${lengthUnitLabel(project.options.units.lengthUnit)} / ${forceUnitLabel(project.options.units.forceUnit)} / ${stressUnitLabel(project.options.units.stressUnit)}`,
-    activeTab === "draw"
-      ? "✏️ Editable"
-      : activeTab === "results"
-        ? "🔒 Read-only results"
-        : "🔒 Read-only",
   ];
   if (statusMessage) parts.push(statusMessage);
   statusMain.textContent = parts.join("  |  ");
@@ -243,8 +238,6 @@ function refreshProperties(): void {
 }
 
 function refresh(): void {
-  editor.readOnly = activeTab !== "draw";
-  editor.resultsMode = activeTab === "results";
   editor.requestRender();
   updateStatusBar();
   refreshRibbon();
@@ -257,11 +250,6 @@ function setActiveTab(tab: RibbonTab): void {
     const active = button.dataset.tab === tab;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-selected", String(active));
-  }
-  // Selection is preserved across tabs; only editing tools are dropped when
-  // leaving Draw / Edit so the default click-select / drag-pan behavior applies.
-  if (tab !== "draw" && editor.tool !== "select") {
-    editor.setTool("select");
   }
   refresh();
 }
@@ -294,7 +282,7 @@ async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
   }
   history.push(before);
   fn(project);
-  // Editing from a read-only tab (File / Results) returns to Draw / Edit.
+  // Editing returns to Draw / Edit.
   if (activeTab !== "draw") setActiveTab("draw");
   markDirty();
   refresh();
@@ -319,7 +307,7 @@ async function commitNodeMove(nodeId: string, original: { x: number; y: number }
     }
     delete project.results;
   }
-  // Moving a node is a model edit: return to Draw / Edit from read-only tabs.
+  // Moving a node is a model edit: return to Draw / Edit.
   if (activeTab !== "draw") setActiveTab("draw");
   // Nodes at the same position are merged into the dragged node, so its id and
   // selection stay valid and supports/loads/members are preserved.
@@ -499,82 +487,78 @@ function addNodalLoadAtPoint(point: { x: number; y: number }): void {
 
 function openContextMenu(clientX: number, clientY: number, target: ContextTarget): void {
   const items: ContextMenuItem[] = [];
-  const readOnly = activeTab !== "draw";
-  if (!readOnly) {
-    if (target.supportKind && target.nodeId) {
-      const nodeId = target.nodeId;
-      items.push(
-        { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
-        { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
-        { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
-        { label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) },
-        { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
-      );
-    } else if (target.nodeId) {
-      const nodeId = target.nodeId;
-      const node = project.nodes.find((n) => n.id === nodeId);
-      const hasSupport = Boolean(node?.support);
-      items.push(
-        { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
-        { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
-        { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
-      );
-      if (hasSupport) {
-        items.push({ label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) });
-      }
-      items.push(
-        { label: "⬇️ Add/edit nodal load…", onSelect: () => void editNodalLoad(nodeId) },
-        {
-          label: "📏 Draw member from here",
-          onSelect: () => editor.startMemberFrom(target.world),
-        },
-        { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
-      );
-      if (node?.load) {
-        items.splice(items.length - 2, 0, {
-          label: "🗑️ Delete load",
-          onSelect: () => deleteNodalLoad(nodeId),
-        });
-      }
-    } else if (target.memberId) {
-      const memberId = target.memberId;
-      const member = project.members.find((m) => m.id === memberId);
-      items.push(
-        { label: "📉 Add/edit member load…", onSelect: () => void editMemberLoad(memberId) },
-        { label: "✂️ Split member here", onSelect: () => splitMemberAt(memberId, target.world) },
-        { label: "🗑️ Delete member", onSelect: () => deleteMember(memberId) },
-      );
-      if (member?.load) {
-        items.splice(items.length - 1, 0, {
-          label: "🗑️ Delete load",
-          onSelect: () => deleteMemberLoad(memberId),
-        });
-      }
-    } else if (target.rigidArc) {
-      const nodeId = target.rigidArc.nodeId;
-      items.push(
-        { label: "🔓 Break rigid group", onSelect: () => breakRigidGroupAt(nodeId) },
-        { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
-      );
-    } else {
-      items.push(
-        {
-          label: "📏 Draw member from here",
-          onSelect: () => editor.startMemberFrom(target.world),
-        },
-        { label: "🧱 Add pin support here", onSelect: () => addSupportAtPoint(target.world, "pin") },
-        { label: "🧱 Add roller support here", onSelect: () => addSupportAtPoint(target.world, "roller") },
-        { label: "🧱 Add fixed support here", onSelect: () => addSupportAtPoint(target.world, "fixed") },
-        { label: "⬇️ Add nodal load here", onSelect: () => addNodalLoadAtPoint(target.world) },
-        { label: "➕ Add node here", onSelect: () => addNodeAtPoint(target.world) },
-      );
+  if (target.supportKind && target.nodeId) {
+    const nodeId = target.nodeId;
+    items.push(
+      { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
+      { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
+      { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
+      { label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) },
+      { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
+    );
+  } else if (target.nodeId) {
+    const nodeId = target.nodeId;
+    const node = project.nodes.find((n) => n.id === nodeId);
+    const hasSupport = Boolean(node?.support);
+    items.push(
+      { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
+      { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
+      { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
+    );
+    if (hasSupport) {
+      items.push({ label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) });
     }
-    items.push({ label: "", separator: true, onSelect: () => {} });
+    items.push(
+      { label: "⬇️ Add/edit nodal load…", onSelect: () => void editNodalLoad(nodeId) },
+      {
+        label: "📏 Draw member from here",
+        onSelect: () => editor.startMemberFrom(target.world),
+      },
+      { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
+    );
+    if (node?.load) {
+      items.splice(items.length - 2, 0, {
+        label: "🗑️ Delete load",
+        onSelect: () => deleteNodalLoad(nodeId),
+      });
+    }
+  } else if (target.memberId) {
+    const memberId = target.memberId;
+    const member = project.members.find((m) => m.id === memberId);
+    items.push(
+      { label: "📉 Add/edit member load…", onSelect: () => void editMemberLoad(memberId) },
+      { label: "✂️ Split member here", onSelect: () => splitMemberAt(memberId, target.world) },
+      { label: "🗑️ Delete member", onSelect: () => deleteMember(memberId) },
+    );
+    if (member?.load) {
+      items.splice(items.length - 1, 0, {
+        label: "🗑️ Delete load",
+        onSelect: () => deleteMemberLoad(memberId),
+      });
+    }
+  } else if (target.rigidArc) {
+    const nodeId = target.rigidArc.nodeId;
+    items.push(
+      { label: "🔓 Break rigid group", onSelect: () => breakRigidGroupAt(nodeId) },
+      { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
+    );
+  } else {
+    items.push(
+      {
+        label: "📏 Draw member from here",
+        onSelect: () => editor.startMemberFrom(target.world),
+      },
+      { label: "🧱 Add pin support here", onSelect: () => addSupportAtPoint(target.world, "pin") },
+      { label: "🧱 Add roller support here", onSelect: () => addSupportAtPoint(target.world, "roller") },
+      { label: "🧱 Add fixed support here", onSelect: () => addSupportAtPoint(target.world, "fixed") },
+      { label: "⬇️ Add nodal load here", onSelect: () => addNodalLoadAtPoint(target.world) },
+      { label: "➕ Add node here", onSelect: () => addNodeAtPoint(target.world) },
+    );
   }
+  items.push({ label: "", separator: true, onSelect: () => {} });
   items.push(
     { label: "↩️ Undo", onSelect: undo, disabled: !history.canUndo() },
     { label: "↪️ Redo", onSelect: redo, disabled: !history.canRedo() },
-    { label: "🎯 Zoom fit", onSelect: () => editor.zoomToFit() },
   );
   contextMenu.open(clientX, clientY, items);
 }

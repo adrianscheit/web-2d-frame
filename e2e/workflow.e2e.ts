@@ -101,13 +101,17 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await loadModal.locator('[data-prop="member-load-magnitude"]').fill("10");
   await loadModal.getByRole("button", { name: /Save load/ }).click();
   await expect(loadModal).toBeHidden();
+  // The active tool stays active across tabs; return to Select before inspecting.
+  await page.keyboard.press("Escape");
 
   // Solve (Solver and Results are merged into one tab).
   await page.locator('[data-tab="results"]').click();
   await page.getByRole("button", { name: /Run Solver/ }).click();
 
-  // Results view is active and read-only; no save prompt is shown.
-  await expect(page.locator("#status-bar")).toContainText("Read-only results", { timeout: 10_000 });
+  // Results view is active; no save prompt is shown.
+  await expect(page.locator(".ribbon__tab.is-active")).toContainText("Results", {
+    timeout: 10_000,
+  });
   await expect(page.locator(".modal")).toHaveCount(0);
   // Deformed shape is the default diagram; "None" and the Reactions toggle are gone.
   await expect(page.locator('[data-diagram="deformed"]')).toHaveAttribute("aria-pressed", "true");
@@ -207,7 +211,7 @@ test("project options merge display units and solver settings", async ({ page })
   await expect(page.locator('[data-control="deformation-scale"]')).toBeDisabled();
 });
 
-test("opening a solved project jumps straight to the read-only Results view", async ({ page }) => {
+test("opening a solved project jumps straight to the Results view", async ({ page }) => {
   await page.goto("/");
   await dismissWelcome(page);
   await page.locator('[data-tab="file"]').click();
@@ -251,7 +255,7 @@ test("opening a solved project jumps straight to the read-only Results view", as
     buffer: Buffer.from(JSON.stringify(solvedProject)),
   });
 
-  await expect(page.locator("#status-bar")).toContainText("Read-only results");
+  await expect(page.locator("#status-bar")).not.toContainText(/Read-only|Editable/);
   await expect(page.locator(".ribbon__tab.is-active")).toContainText("Results");
 });
 
@@ -304,6 +308,17 @@ test("context menu, Draw/Edit selection and undo/redo", async ({ page }) => {
   await expect(page.locator("#status-bar")).toContainText("1 supports");
   await page.locator('[data-action="undo"]').click();
   await expect(page.locator("#status-bar")).toContainText("0 supports");
+
+  // The context menu is the same on every tab (File here) and never offers Zoom fit.
+  await page.locator('[data-tab="file"]').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await page.mouse.click(cx, cy, { button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("Delete member");
+  await expect(menu).not.toContainText("Zoom fit");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await page.locator('[data-tab="draw"]').click();
 });
 
 test("ribbon groups, File library, tooltips and Esc returns to Select", async ({ page }) => {
@@ -594,7 +609,7 @@ test("Delete tool deletes immediately and selection works on every tab", async (
   await drawMember();
   await expect(page.locator("#status-bar")).toContainText("2 nodes · 1 members");
 
-  // Selection and the properties panel (read-only) work on every tab.
+  // Selection and the properties panel work on every tab.
   await page.keyboard.press("Escape");
   await page.mouse.click(cx, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);

@@ -1,8 +1,8 @@
 /**
  * Side properties panel. Visible on every ribbon tab whenever a node or member
  * is selected; hidden when nothing is selected. Shows editable model properties
- * in Draw / Edit (read-only elsewhere) and, when results exist, a results
- * section with member diagrams or node reaction/displacement data on top.
+ * and, when results exist, a results section with member diagrams or node
+ * reaction/displacement data on top.
  */
 import type {
   Material,
