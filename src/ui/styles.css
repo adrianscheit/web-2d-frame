@@ -246,46 +246,6 @@ body,
   cursor: not-allowed;
 }
 
-.context-menu {
-  position: fixed;
-  z-index: 2000;
-  min-width: 12rem;
-  background: #ffffff;
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
-  box-shadow: 0 12px 30px rgb(15 23 42 / 0.25);
-  padding: 0.25rem;
-  display: flex;
-  flex-direction: column;
-}
-
-.context-menu__item {
-  border: none;
-  background: transparent;
-  text-align: left;
-  padding: 0.4rem 0.6rem;
-  border-radius: 0.3rem;
-  font-size: 0.8rem;
-  color: var(--text);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.context-menu__item:hover:not(:disabled) {
-  background: #e2e8f0;
-}
-
-.context-menu__item:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.context-menu__separator {
-  height: 1px;
-  background: var(--border);
-  margin: 0.25rem 0.2rem;
-}
-
 .properties-panel {
   position: absolute;
   top: 0;

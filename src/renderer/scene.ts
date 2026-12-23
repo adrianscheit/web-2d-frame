@@ -139,6 +139,99 @@ export interface LiveDraw {
   length: number;
   angleDeg: number;
   nearestDistance: number | null;
+  /** Member drawing start point was snapped to the grid (not an existing node). */
+  fromGrid?: boolean;
+  /** Member drawing current end point is snapped to the grid (not an existing node). */
+  toGrid?: boolean;
+  /** Show auto-dimension guides to the nearest nodes horizontally and vertically. */
+  dimensionGuides?: boolean;
+}
+
+/**
+ * Auto-dimension data from a grid point to the nearest node on each side
+ * (left/right horizontally, above/below vertically). Used while drawing a
+ * member from a grid point (not an existing node) as a positioning aid.
+ */
+export interface DimensionGuide {
+  point: Vec2;
+  node: Vec2;
+  /** Projection of the nearest node onto the point's horizontal/vertical axis. */
+  projected: Vec2;
+  distance: number;
+  label: string;
+}
+
+const DIMENSION_EPSILON = 1e-9;
+
+export function dimensionGuidesForPoint(
+  project: Project,
+  point: Vec2,
+  units: DisplayUnits,
+): DimensionGuide[] {
+  const eps = DIMENSION_EPSILON;
+  let left: { x: number; y: number } | null = null;
+  let right: { x: number; y: number } | null = null;
+  let below: { x: number; y: number } | null = null;
+  let above: { x: number; y: number } | null = null;
+  for (const node of project.nodes) {
+    if (Math.abs(node.x - point.x) <= eps && Math.abs(node.y - point.y) <= eps) continue;
+    if (node.x < point.x - eps && (!left || node.x > left.x)) left = { x: node.x, y: node.y };
+    if (node.x > point.x + eps && (!right || node.x < right.x)) right = { x: node.x, y: node.y };
+    if (node.y < point.y - eps && (!below || node.y > below.y)) below = { x: node.x, y: node.y };
+    if (node.y > point.y + eps && (!above || node.y < above.y)) above = { x: node.x, y: node.y };
+  }
+  const guides: DimensionGuide[] = [];
+  const add = (node: { x: number; y: number } | null, projected: Vec2 | null, distance: number) => {
+    if (!node || !projected || distance <= eps) return;
+    guides.push({
+      point: { x: point.x, y: point.y },
+      node: { x: node.x, y: node.y },
+      projected,
+      distance,
+      label: formatLength(distance, units.lengthUnit),
+    });
+  };
+  if (left) add(left, { x: left.x, y: point.y }, point.x - left.x);
+  if (right) add(right, { x: right.x, y: point.y }, right.x - point.x);
+  if (below) add(below, { x: point.x, y: below.y }, point.y - below.y);
+  if (above) add(above, { x: point.x, y: above.y }, above.y - point.y);
+  return guides;
+}
+
+function buildDimensionGuides(input: SceneInput, liveDraw: LiveDraw): Primitive[] {
+  const { project, camera } = input;
+  const primitives: Primitive[] = [];
+  const points: Vec2[] = [];
+  if (liveDraw.fromGrid) points.push(liveDraw.from);
+  const fromToDistance = Math.hypot(liveDraw.to.x - liveDraw.from.x, liveDraw.to.y - liveDraw.from.y);
+  if (liveDraw.toGrid && fromToDistance > DIMENSION_EPSILON) points.push(liveDraw.to);
+  const color = COLORS.dimension;
+  for (const point of points) {
+    for (const guide of dimensionGuidesForPoint(project, point, project.options.units)) {
+      primitives.push({ kind: "line", a: guide.point, b: guide.projected, color, width: 1 });
+      if (
+        Math.abs(guide.node.x - guide.projected.x) > DIMENSION_EPSILON ||
+        Math.abs(guide.node.y - guide.projected.y) > DIMENSION_EPSILON
+      ) {
+        primitives.push({ kind: "line", a: guide.node, b: guide.projected, color, width: 1 });
+      }
+      const mid = {
+        x: (guide.point.x + guide.projected.x) / 2,
+        y: (guide.point.y + guide.projected.y) / 2,
+      };
+      const horizontal = Math.abs(guide.point.y - guide.projected.y) <= DIMENSION_EPSILON;
+      const labelPosition = horizontal
+        ? { x: mid.x, y: mid.y + px(camera, 11) }
+        : { x: mid.x + px(camera, 11), y: mid.y };
+      primitives.push(
+        text(labelPosition, guide.label, "#475569", {
+          size: 10,
+          align: horizontal ? "center" : "left",
+        }),
+      );
+    }
+  }
+  return primitives;
 }
 
 export interface SceneInput {
@@ -370,6 +463,9 @@ export function buildScene(input: SceneInput): Primitive[] {
   // --- live drawing preview ------------------------------------------------
   if (input.liveDraw) {
     const { from, to, length, angleDeg, nearestDistance } = input.liveDraw;
+    if (input.liveDraw.dimensionGuides) {
+      primitives.push(...buildDimensionGuides(input, input.liveDraw));
+    }
     primitives.push({ kind: "line", a: from, b: to, color: COLORS.preview, width: 2 });
     const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
     primitives.push(

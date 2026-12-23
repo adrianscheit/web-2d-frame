@@ -3,13 +3,14 @@ import { Camera } from "../camera.ts";
 import {
   MEMBER_LABEL_OFFSET_PX,
   buildScene,
+  dimensionGuidesForPoint,
   memberCheckLabelLines,
   memberLabelLayout,
   wrapLabelLine,
   type SceneInput,
 } from "../scene.ts";
 import { analyzeProject } from "../../solver/analyze.ts";
-import { addUdl, simplySupportedBeam } from "../../test/fixtures.ts";
+import { addNode, addUdl, makeProject, simplySupportedBeam } from "../../test/fixtures.ts";
 import { COLORS, type PolylinePrimitive, type TextPrimitive } from "../primitives.ts";
 
 function testCamera(): Camera {
@@ -216,5 +217,81 @@ describe("Deformed Shape rendering", () => {
     expect(points[0]!.y).toBeCloseTo(0, 9);
     expect(points[points.length - 1]!.y).toBeCloseTo(0, 9);
     expect(points[10]!.y).toBeLessThan(-0.1);
+  });
+});
+
+describe("member drawing auto-dimensions", () => {
+  function gridNodesProject() {
+    const project = makeProject();
+    project.options.units.lengthUnit = "m";
+    addNode(project, "left", -2, 0);
+    addNode(project, "above", 0, 3);
+    addNode(project, "right", 1.5, -2);
+    addNode(project, "below", 5, -1);
+    return project;
+  }
+
+  test("finds the nearest node on each side horizontally and vertically", () => {
+    const project = gridNodesProject();
+    const guides = dimensionGuidesForPoint(project, { x: 0, y: 0 }, project.options.units);
+    const find = (x: number, y: number) =>
+      guides.find((guide) => guide.node.x === x && guide.node.y === y);
+    expect(guides).toHaveLength(4);
+    // Horizontally: nearest x on the left and on the right.
+    expect(find(-2, 0)?.distance).toBeCloseTo(2, 9);
+    expect(find(1.5, -2)?.distance).toBeCloseTo(1.5, 9);
+    expect(find(-2, 0)?.projected).toEqual({ x: -2, y: 0 });
+    // Vertically: nearest y above and below.
+    expect(find(0, 3)?.distance).toBeCloseTo(3, 9);
+    expect(find(5, -1)?.distance).toBeCloseTo(1, 9);
+    expect(find(0, 3)?.label).toBe("3.000 m");
+  });
+
+  test("guides render only for grid-snapped endpoints while drawing a member", () => {
+    const project = gridNodesProject();
+    const baseInput: SceneInput = {
+      project,
+      camera: testCamera(),
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: {
+        from: { x: -2, y: 0 },
+        to: { x: 0, y: 0 },
+        length: 2,
+        angleDeg: 0,
+        nearestDistance: null,
+        fromGrid: false,
+        toGrid: true,
+        dimensionGuides: true,
+      },
+      results: null,
+      diagramMode: "deformed",
+      deformationScale: 1,
+      showLabels: false,
+      showLoads: false,
+    };
+    const primitives = buildScene(baseInput);
+    const dimensionLines = primitives.filter(
+      (p) => p.kind === "line" && p.color === COLORS.dimension,
+    );
+    expect(dimensionLines.length).toBeGreaterThan(0);
+    const texts = primitives.filter((p): p is TextPrimitive => p.kind === "text");
+    // Only the grid endpoint (0, 0) contributes guides, not the snapped start node.
+    expect(texts.some((t) => t.text === "3.000 m")).toBe(true);
+    expect(texts.filter((t) => t.text === "2.000 m")).toHaveLength(1);
+
+    // Without the dimensionGuides flag (e.g. Move Node) no guide lines appear.
+    const moved = buildScene({
+      ...baseInput,
+      liveDraw: { ...baseInput.liveDraw!, dimensionGuides: false },
+    });
+    expect(
+      moved.filter((p) => p.kind === "line" && p.color === COLORS.dimension),
+    ).toHaveLength(0);
   });
 });

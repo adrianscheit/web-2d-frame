@@ -59,9 +59,7 @@ src/ui/                  # ribbon UI, modals, editor interactions, import/export
   ribbon.ts              # ribbon tabs and grouped buttons
   properties-panel.ts    # selection-aware properties panel (all tabs; results on top)
   result-diagrams.ts     # inline SVG member diagrams (N, T, M, displacement)
-  context-menu.ts        # right-click context menu
   dialogs.ts             # project options, solver settings, progress, save prompt
-  load-dialogs.ts        # nodal / member load dialogs
   load-distributions.ts  # member load distribution helpers
   library-dialog.ts      # separate Materials and Sections library dialogs
   quantities-dialog.ts   # derived quantity breakdown dialog
@@ -109,7 +107,7 @@ For the full interaction walkthrough see [`docs/FEATURES.md`](./docs/FEATURES.md
 * **Properties panel:** visible on every ribbon tab whenever a node or member is selected, hidden otherwise; always uses the same editable Draw/Edit layout. Editing from File/Results asks before clearing results and returns to Draw/Edit.
 * **Results view:** reactions always visible; Diagrams selector offers $N$, $T$, $M$, Displacement, Deformed Shape (default) and Indicative Checks — no "None", no separate Reactions toggle. Indicative checks appear in member labels as colorized multi-line text (educational only, **not** a full Eurocode design check), with no dialog/table and no technical IDs.
 * **Results lifecycle:** show results directly after solving (no save prompt); a JSON file containing results opens directly in Results; modifying the model **or results-affecting solver settings (e.g. $g$)** asks for confirmation before clearing results.
-* **Uniform editor:** the canvas behaves identically on every ribbon tab (selection, dragging, context menu, tools); model edits from File / Results ask before clearing results and return to Draw / Edit.
+* **Uniform editor:** the canvas behaves identically on every ribbon tab (selection, dragging, right-click = cancel/Esc, tools); model edits from File / Results ask before clearing results and return to Draw / Edit.
 * **Modal dialogs:** dimmed backdrop, closed via `X` or backdrop click (Welcome, Material/Section libraries, Load dialogs, Project Options, Solver Progress).
 * **Adaptive grid & validator:** grid spacing scales with zoom (`0.1 / 0.2 / 0.5 / 1 / 2 / 5 …`) with a separate **Snap** toggle; the live validator surfaces issues (dangling ends, missing supports, mechanisms) directly in the editor.
 

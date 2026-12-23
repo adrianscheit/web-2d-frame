@@ -1,5 +1,5 @@
 /** Simplified MS Word / Outlook style ribbon content per tab (with emoji icons). */
-import type { Project, SupportKind } from "../core/model/types.ts";
+import type { Project } from "../core/model/types.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
 import { button, el, select } from "./dom.ts";
@@ -13,7 +13,6 @@ export interface RibbonState {
   tool: Tool;
   defaultMaterialId: string;
   defaultSectionTypeId: string;
-  defaultSupportKind: SupportKind;
   diagramMode: DiagramMode;
   deformationScale: number;
   project: Project;
@@ -37,7 +36,6 @@ export interface RibbonCallbacks {
   onQuantities(): void;
   onDefaultMaterialChange(materialId: string): void;
   onDefaultSectionChange(sectionTypeId: string): void;
-  onDefaultSupportChange(kind: SupportKind): void;
   onUndo(): void;
   onRedo(): void;
   onRunSolver(): void;
@@ -157,20 +155,6 @@ export function renderRibbon(
         title: "Section used for newly drawn members.",
       },
     );
-    const supportSelect = select<SupportKind>(
-      [
-        { value: "pin", label: "Pin" },
-        { value: "roller", label: "Roller" },
-        { value: "fixed", label: "Fixed" },
-      ],
-      state.defaultSupportKind,
-      (value) => callbacks.onDefaultSupportChange(value),
-      {
-        "data-prop": "default-support",
-        title: "Support type used when placing new supports.",
-      },
-    );
-
     container.append(
       group(
         "Member",
@@ -192,39 +176,6 @@ export function renderRibbon(
           { class: "ribbon-field", title: "Default section for newly drawn members." },
           el("span", { text: "Section" }),
           sectionSelect,
-        ),
-      ),
-      group(
-        "Support",
-        toolButton(
-          "🧱 Support",
-          "support",
-          state,
-          callbacks,
-          "Place a support on an existing node or at a new point (creates a new node, splitting a member if clicked mid-span). Select a support to change its type in Properties.",
-        ),
-        el(
-          "label",
-          { class: "ribbon-field", title: "Support type used for new supports." },
-          el("span", { text: "New support" }),
-          supportSelect,
-        ),
-      ),
-      group(
-        "Loads",
-        toolButton(
-          "⬇️ Nodal Load",
-          "nodal-load",
-          state,
-          callbacks,
-          "Add or edit a nodal load (magnitude and angle) at a vertex. If a node is selected, the dialog opens immediately.",
-        ),
-        toolButton(
-          "📉 Member Load",
-          "member-load",
-          state,
-          callbacks,
-          "Add or edit a member load model (magnitude, angle, distribution). If a member is selected, the dialog opens immediately.",
         ),
       ),
       group("History", undoButton, redoButton),

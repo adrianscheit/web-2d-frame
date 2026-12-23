@@ -1,6 +1,5 @@
 import "./styles.css";
-import type { Project, SupportKind } from "../core/model/types.ts";
-import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
+import type { Project } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import { maxInterpolatedDisplacement } from "../core/model/deformation.ts";
 import { createEmptyProject, parseProjectJson, serializeProject } from "../core/schema/schema.ts";
@@ -8,14 +7,12 @@ import { validateProject } from "../core/validator/validator.ts";
 import { History } from "../core/history.ts";
 import * as editing from "../core/model/editing.ts";
 import type { SolverRequest, SolverResponse } from "../solver/worker.ts";
-import { Editor, type ContextTarget, type EditorHost } from "./editor.ts";
-import { ContextMenu, type ContextMenuItem } from "./context-menu.ts";
+import { Editor, type EditorHost } from "./editor.ts";
 import { ModalHost, alertDialog, confirmDialog } from "./modal.ts";
 import { renderRibbon, type RibbonCallbacks, type RibbonState, type RibbonTab } from "./ribbon.ts";
 import { openProjectOptions, openProgressDialog } from "./dialogs.ts";
 import { openExampleDialog, openWelcomeDialog } from "./welcome-dialog.ts";
 import type { ExampleProject } from "./examples.ts";
-import { openNodalLoadDialog, openMemberLoadDialog } from "./load-dialogs.ts";
 import { openMaterialsDialog, openSectionsDialog } from "./library-dialog.ts";
 import { openQuantitiesDialog } from "./quantities-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
@@ -54,12 +51,10 @@ const modalRoot = document.getElementById("modal-root") as HTMLElement;
 
 const modalHost = new ModalHost(modalRoot);
 const history = new History<Project>((state) => structuredClone(state));
-const contextMenu = new ContextMenu();
 
 let project: Project = createEmptyProject("Frame2D project");
 let activeTab: RibbonTab = "file";
 let dirty = false;
-let supportKind: SupportKind = "pin";
 let materialId = "steel-S235";
 let sectionTypeId = "HEA200";
 let statusMessage = "";
@@ -208,7 +203,6 @@ function refreshRibbon(): void {
     tool: editor.tool,
     defaultMaterialId: materialId,
     defaultSectionTypeId: sectionTypeId,
-    defaultSupportKind: supportKind,
     diagramMode: editor.diagramMode,
     deformationScale: editor.deformationScale,
     project,
@@ -371,178 +365,6 @@ function redo(): void {
   setStatus("↪️ Redo");
 }
 
-async function editNodalLoad(nodeId: string): Promise<void> {
-  const node = project.nodes.find((n) => n.id === nodeId);
-  const existing = node?.load;
-  const current = existing
-    ? { fx: existing.fx, fy: existing.fy, mz: existing.mz }
-    : { fx: 0, fy: 0, mz: 0 };
-  const input = await openNodalLoadDialog(modalHost, project, nodeId, current);
-  if (!input) return;
-  await mutateProject((p) => {
-    const target = p.nodes.find((n) => n.id === nodeId);
-    if (!target) return;
-    if (input.fx !== 0 || input.fy !== 0 || input.mz !== 0) {
-      target.load = { fx: input.fx, fy: input.fy, mz: input.mz };
-    } else {
-      delete target.load;
-    }
-  });
-}
-
-async function editMemberLoad(memberId: string): Promise<void> {
-  const member = project.members.find((m) => m.id === memberId);
-  const current = editing.memberLoadValues(member?.load) ?? {
-    magnitude: 0,
-    angle: DEFAULT_LOAD_ANGLE_DEG,
-    distribution: "uniform" as const,
-  };
-  const input = await openMemberLoadDialog(modalHost, project, memberId, {
-    magnitude: current.magnitude,
-    angleDeg: current.angle,
-    distribution: current.distribution,
-  });
-  if (!input) return;
-  await mutateProject((p) =>
-    editing.setMemberLoad(p, memberId, {
-      magnitude: input.magnitude,
-      angle: input.angleDeg,
-      distribution: input.distribution,
-    }),
-  );
-}
-
-function setSupportAt(nodeId: string, kind: SupportKind): void {
-  void mutateProject((p) => {
-    const node = p.nodes.find((n) => n.id === nodeId);
-    if (node) node.support = kind;
-  });
-}
-
-function splitMemberAt(memberId: string, point: { x: number; y: number }): void {
-  void mutateProject((p) => {
-    editing.splitMember(p, memberId, point);
-  });
-}
-
-function removeSupportAt(nodeId: string): void {
-  void mutateProject((p) => {
-    const node = p.nodes.find((n) => n.id === nodeId);
-    if (node) delete node.support;
-  });
-}
-
-function deleteNode(nodeId: string): void {
-  editor.setSelection(null, null);
-  void mutateProject((p) => editing.removeNode(p, nodeId));
-}
-
-function deleteMember(memberId: string): void {
-  editor.setSelection(null, null);
-  void mutateProject((p) => editing.removeMember(p, memberId));
-}
-
-function deleteNodalLoad(nodeId: string): void {
-  void mutateProject((p) => {
-    const node = p.nodes.find((n) => n.id === nodeId);
-    if (node) delete node.load;
-  });
-}
-
-function deleteMemberLoad(memberId: string): void {
-  void mutateProject((p) => {
-    const member = p.members.find((m) => m.id === memberId);
-    if (member) delete member.load;
-  });
-}
-
-function breakRigidGroupAt(nodeId: string): void {
-  void mutateProject((p) => editing.breakRigidGroup(p, nodeId));
-}
-
-/** Exact position of a node; context-menu node actions start from this point. */
-function nodePoint(nodeId: string): { x: number; y: number } | null {
-  const node = project.nodes.find((n) => n.id === nodeId);
-  return node ? { x: node.x, y: node.y } : null;
-}
-
-function openContextMenu(clientX: number, clientY: number, target: ContextTarget): void {
-  const items: ContextMenuItem[] = [];
-  // While a tool other than Select/Pan is active, offer Cancel (Esc) first.
-  if (editor.tool !== "select" && editor.tool !== "pan") {
-    items.push(
-      { label: "✖️ Cancel (Esc)", onSelect: () => editor.cancelOperation() },
-      { label: "", separator: true, onSelect: () => {} },
-    );
-  }
-  if (target.supportKind && target.nodeId) {
-    const nodeId = target.nodeId;
-    items.push(
-      { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
-      { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
-      { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
-      { label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) },
-      {
-        label: "📏 Draw member from here",
-        onSelect: () => editor.startMemberFrom(nodePoint(nodeId) ?? target.world),
-      },
-      { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
-    );
-  } else if (target.nodeId) {
-    const nodeId = target.nodeId;
-    const node = project.nodes.find((n) => n.id === nodeId);
-    const hasSupport = Boolean(node?.support);
-    items.push(
-      { label: "🧱 Set pin support", onSelect: () => setSupportAt(nodeId, "pin") },
-      { label: "🧱 Set roller support", onSelect: () => setSupportAt(nodeId, "roller") },
-      { label: "🧱 Set fixed support", onSelect: () => setSupportAt(nodeId, "fixed") },
-    );
-    if (hasSupport) {
-      items.push({ label: "🗑️ Remove support", onSelect: () => removeSupportAt(nodeId) });
-    }
-    items.push(
-      { label: "⬇️ Add/edit nodal load…", onSelect: () => void editNodalLoad(nodeId) },
-      {
-        label: "📏 Draw member from here",
-        onSelect: () => editor.startMemberFrom(nodePoint(nodeId) ?? target.world),
-      },
-      { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
-    );
-    if (node?.load) {
-      items.splice(items.length - 2, 0, {
-        label: "🗑️ Delete load",
-        onSelect: () => deleteNodalLoad(nodeId),
-      });
-    }
-  } else if (target.memberId) {
-    const memberId = target.memberId;
-    const member = project.members.find((m) => m.id === memberId);
-    items.push(
-      { label: "📉 Add/edit member load…", onSelect: () => void editMemberLoad(memberId) },
-      { label: "✂️ Split member here", onSelect: () => splitMemberAt(memberId, target.world) },
-      { label: "🗑️ Delete member", onSelect: () => deleteMember(memberId) },
-    );
-    if (member?.load) {
-      items.splice(items.length - 1, 0, {
-        label: "🗑️ Delete load",
-        onSelect: () => deleteMemberLoad(memberId),
-      });
-    }
-  } else if (target.rigidArc) {
-    const nodeId = target.rigidArc.nodeId;
-    items.push(
-      { label: "🔓 Break rigid group", onSelect: () => breakRigidGroupAt(nodeId) },
-      { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
-    );
-  } else {
-    items.push({
-      label: "📏 Draw member from here",
-      onSelect: () => editor.startMemberFrom(target.world),
-    });
-  }
-  contextMenu.open(clientX, clientY, items);
-}
-
 const editorHost: EditorHost = {
   getProject: () => project,
   getResults: () => project.results ?? null,
@@ -565,14 +387,6 @@ const editorHost: EditorHost = {
     refreshRibbon();
   },
   onStatus: (text) => setStatus(text),
-  openNodalLoadDialog: (nodeId) => {
-    void editNodalLoad(nodeId);
-  },
-  openMemberLoadDialog: (memberId) => {
-    void editMemberLoad(memberId);
-  },
-  openContextMenu: (clientX, clientY, target) => openContextMenu(clientX, clientY, target),
-  getSupportKind: () => supportKind,
   getMaterialId: () => materialId,
   getSectionTypeId: () => sectionTypeId,
 };
@@ -932,18 +746,6 @@ const ribbonCallbacks: RibbonCallbacks = {
       setStatus("Delete: click a node or member to remove it. Press Esc to return to Select.");
       return;
     }
-    if (tool === "member-load" && editor.selectedMemberId) {
-      const memberId = editor.selectedMemberId;
-      editor.setTool("select");
-      void editMemberLoad(memberId);
-      return;
-    }
-    if (tool === "nodal-load" && editor.selectedNodeId) {
-      const nodeId = editor.selectedNodeId;
-      editor.setTool("select");
-      void editNodalLoad(nodeId);
-      return;
-    }
     if (tool === "move-node") {
       editor.setTool("move-node");
       setStatus(
@@ -967,11 +769,6 @@ const ribbonCallbacks: RibbonCallbacks = {
   },
   onDefaultSectionChange: (id) => {
     sectionTypeId = id;
-    refreshRibbon();
-    refreshProperties();
-  },
-  onDefaultSupportChange: (kind) => {
-    supportKind = kind;
     refreshRibbon();
     refreshProperties();
   },

@@ -25,27 +25,11 @@ import {
 import { lengthUnitLabel, toDisplayLength } from "./units.ts";
 import type { RenderStats } from "./status-tech.ts";
 
-export type Tool =
-  | "select"
-  | "pan"
-  | "member"
-  | "support"
-  | "nodal-load"
-  | "member-load"
-  | "move-node"
-  | "delete";
+export type Tool = "select" | "pan" | "member" | "move-node" | "delete";
 
 export interface RigidGroupSelection {
   nodeId: string;
   groupIndex: number;
-}
-
-export interface ContextTarget {
-  world: { x: number; y: number };
-  nodeId: string | null;
-  memberId: string | null;
-  supportKind: SupportKind | null;
-  rigidArc: RigidGroupSelection | null;
 }
 
 export interface EditorHost {
@@ -57,10 +41,6 @@ export interface EditorHost {
   onSelectionChanged(nodeId: string | null, memberId: string | null): void;
   onToolChanged(tool: Tool): void;
   onStatus(text: string): void;
-  openNodalLoadDialog(nodeId: string): void;
-  openMemberLoadDialog(memberId: string): void;
-  openContextMenu(clientX: number, clientY: number, target: ContextTarget): void;
-  getSupportKind(): SupportKind;
   getMaterialId(): string;
   getSectionTypeId(): string;
 }
@@ -96,6 +76,8 @@ export class Editor {
     clearSelectionIfClick: boolean;
   } | null = null;
   private drawStart: editing.Point | null = null;
+  /** True when the member start point snapped to an existing node (not the grid). */
+  private drawStartSnapped = false;
   /** True after the first click of click-click member drawing (awaiting end point). */
   private memberPendingClick = false;
   /** Source node selected for the Move Node tool (awaiting a destination click). */
@@ -511,7 +493,8 @@ export class Editor {
     }
 
     if (this.tool === "member") {
-      const point = this.snapPoint(world);
+      const snap = this.snapResult(world);
+      const point = snap.point;
       if (this.memberPendingClick && this.drawStart) {
         // Second click of click-click member drawing: finish the member.
         const start = this.drawStart;
@@ -520,6 +503,7 @@ export class Editor {
           return;
         }
         this.drawStart = null;
+        this.drawStartSnapped = false;
         this.memberPendingClick = false;
         this.liveDraw = null;
         this.addMemberBetweenPoints(start, point);
@@ -528,45 +512,18 @@ export class Editor {
         return;
       }
       this.drawStart = point;
+      this.drawStartSnapped = snap.node !== null;
       this.memberPendingClick = false;
-      this.liveDraw = { from: point, to: point, length: 0, angleDeg: 0, nearestDistance: 0 };
+      this.liveDraw = {
+        from: point,
+        to: point,
+        length: 0,
+        angleDeg: 0,
+        nearestDistance: 0,
+        fromGrid: !this.drawStartSnapped,
+        dimensionGuides: true,
+      };
       this.canvas.setPointerCapture(event.pointerId);
-      return;
-    }
-
-    if (this.tool === "support") {
-      const kind = this.host.getSupportKind();
-      // Clicking an existing node places the support on it.
-      const existingNode = hitNode(project, world, this.camera, 12);
-      if (existingNode) {
-        this.host.mutate((p) => {
-          const node = p.nodes.find((n) => n.id === existingNode.id);
-          if (node) node.support = kind;
-        });
-        return;
-      }
-      // Otherwise create a new node at the clicked point (splitting a member if
-      // clicked mid-span) and place the support on that new node.
-      const memberHit = editing.findMemberNear(project, world, this.tolerance(8));
-      const point = memberHit ? memberHit.point : this.snapPoint(world);
-      this.host.mutate((p) => {
-        const node = editing.ensureNodeAt(p, point, this.tolerance(12));
-        node.support = kind;
-      });
-      return;
-    }
-
-    if (this.tool === "nodal-load") {
-      const node = hitNode(project, world, this.camera, 14);
-      if (node) this.host.openNodalLoadDialog(node.id);
-      else this.host.onStatus("Click a node to add a nodal load.");
-      return;
-    }
-
-    if (this.tool === "member-load") {
-      const member = hitMember(project, world, this.camera, 10);
-      if (member) this.host.openMemberLoadDialog(member.member.id);
-      else this.host.onStatus("Click a member to add or edit its load model.");
       return;
     }
   };
@@ -673,6 +630,9 @@ export class Editor {
         length,
         angleDeg,
         nearestDistance: nearestNodeDistance(project, end),
+        fromGrid: !this.drawStartSnapped,
+        toGrid: snap.node === null,
+        dimensionGuides: true,
       };
       this.setHover(snap.node?.id ?? null, null);
       this.requestRender();
@@ -681,7 +641,7 @@ export class Editor {
 
     // Snapping tools show exactly what a click will snap to (node-first), not
     // unrelated selectable members; other tools show their click/selection target.
-    if (this.tool === "member" || this.tool === "support" || this.tool === "move-node") {
+    if (this.tool === "member" || this.tool === "move-node") {
       const snap = this.snapResult(world);
       this.setHover(snap.node?.id ?? null, null);
       return;
@@ -746,13 +706,22 @@ export class Editor {
       const end = this.snapPoint(world);
       if (editing.distance(start, end) > this.tolerance(6)) {
         this.drawStart = null;
+        this.drawStartSnapped = false;
         this.memberPendingClick = false;
         this.liveDraw = null;
         this.addMemberBetweenPoints(start, end);
       } else {
         // Simple click: keep the start point and wait for the second click.
         this.memberPendingClick = true;
-        this.liveDraw = { from: start, to: start, length: 0, angleDeg: 0, nearestDistance: 0 };
+        this.liveDraw = {
+          from: start,
+          to: start,
+          length: 0,
+          angleDeg: 0,
+          nearestDistance: 0,
+          fromGrid: !this.drawStartSnapped,
+          dimensionGuides: true,
+        };
         this.host.onStatus(
           "Member: click the end point to finish. Esc cancels and returns to Select.",
         );
@@ -784,40 +753,9 @@ export class Editor {
   };
 
   private onContextMenu = (event: MouseEvent) => {
+    // Right-click cancels the active operation exactly like pressing Esc.
     event.preventDefault();
-    // The context menu offers the same actions on every tab; the host handles
-    // confirmation before clearing results and switching to Draw / Edit.
-    const world = this.worldPoint(event);
-    const project = this.host.getProject();
-    const support = hitSupport(project, world, this.camera, 16);
-    const node = support ? null : hitNode(project, world, this.camera, 12);
-    const load = support || node ? null : hitLoad(project, world, this.camera, 8);
-    const arc = support || node || load ? null : hitRigidArc(project, world, this.camera, 6);
-    const member = support || node || load || arc ? null : hitMember(project, world, this.camera, 8);
-    let nodeId = support?.nodeId ?? node?.id ?? arc?.nodeId ?? null;
-    let memberId = member?.member.id ?? null;
-    if (load) {
-      if (load.kind === "nodal") nodeId = load.nodeId;
-      else memberId = load.memberId;
-    }
-    if (memberId) this.setSelection(null, memberId);
-    else if (nodeId) this.setSelection(nodeId, null);
-    else this.setSelection(null, null);
-    // On a node/support/arc target, "here" is exactly that node's position.
-    const nodeTarget = nodeId ? project.nodes.find((n) => n.id === nodeId) : undefined;
-    this.host.openContextMenu(event.clientX, event.clientY, {
-      // Splitting uses the raw click point; node targets use the node itself;
-      // otherwise snap to an existing vertex first, then the adaptive grid.
-      world: memberId
-        ? world
-        : nodeTarget
-          ? { x: nodeTarget.x, y: nodeTarget.y }
-          : this.snapPoint(world),
-      nodeId,
-      memberId,
-      supportKind: support?.kind ?? null,
-      rigidArc: arc ? { nodeId: arc.nodeId, groupIndex: arc.groupIndex } : null,
-    });
+    this.cancelOperation();
   };
 
   private isTypingTarget(target: EventTarget | null): boolean {
@@ -864,6 +802,7 @@ export class Editor {
   setTool(tool: Tool): void {
     this.tool = tool;
     this.drawStart = null;
+    this.drawStartSnapped = false;
     this.memberPendingClick = false;
     this.liveDraw = null;
     // Move Node uses the current node selection as its source when available.
@@ -877,37 +816,20 @@ export class Editor {
 
   /**
    * Cancel any active tool/operation, deselect and return to the Select tool.
-   * Used by Esc and by the context-menu "Cancel (Esc)" entry.
+   * Used by Esc and by right-click.
    */
   cancelOperation(): void {
     this.dragNode = null;
     this.dragSupport = null;
     this.panState = null;
     this.drawStart = null;
+    this.drawStartSnapped = false;
     this.memberPendingClick = false;
     this.liveDraw = null;
     this.moveSourceId = null;
     if (this.tool !== "select") this.setTool("select");
     this.setSelection(null, null);
     this.host.onStatus("Select tool");
-  }
-
-  /** Start drawing a member from an existing point (context-menu "Draw member from here"). */
-  startMemberFrom(point: editing.Point): void {
-    this.setTool("member");
-    this.drawStart = { x: point.x, y: point.y };
-    this.memberPendingClick = true;
-    this.liveDraw = {
-      from: this.drawStart,
-      to: this.drawStart,
-      length: 0,
-      angleDeg: 0,
-      nearestDistance: 0,
-    };
-    this.host.onStatus(
-      "Member: click the end point to finish. Esc cancels and returns to Select.",
-    );
-    this.requestRender();
   }
 
   deleteSelection(): void {
