@@ -239,6 +239,11 @@ function refresh(): void {
 }
 
 function setActiveTab(tab: RibbonTab): void {
+  // Leaving Draw / Edit cancels the active drawing/editing function (Member,
+  // Move Node, Delete) and returns to Select.
+  if (tab !== "draw" && typeof editor !== "undefined" && editor && editor.tool !== "select") {
+    editor.cancelOperation();
+  }
   activeTab = tab;
   for (const button of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
     const active = button.dataset.tab === tab;
@@ -281,34 +286,6 @@ async function mutateProject(fn: (p: Project) => void): Promise<boolean> {
   markDirty();
   refresh();
   return true;
-}
-
-async function commitNodeMove(nodeId: string, original: { x: number; y: number }): Promise<void> {
-  const before = structuredClone(project);
-  editing.setNodePosition(before, nodeId, original.x, original.y);
-  if (project.results) {
-    const ok = await confirmDialog(
-      modalHost,
-      "Clear results?",
-      "Moving a node will clear the current results. Continue?",
-      "Move & clear",
-      "Cancel",
-    );
-    if (!ok) {
-      editing.setNodePosition(project, nodeId, original.x, original.y);
-      editor.requestRender();
-      return;
-    }
-    delete project.results;
-  }
-  // Moving a node is a model edit: return to Draw / Edit.
-  if (activeTab !== "draw") setActiveTab("draw");
-  // Nodes at the same position are merged into the dragged node, so its id and
-  // selection stay valid and supports/loads/members are preserved.
-  editing.mergeNodeIntoCoincident(project, nodeId);
-  history.push(before);
-  markDirty();
-  refresh();
 }
 
 /** Move a node to a point chosen with the Move Node tool (asks before clearing results). */
@@ -370,9 +347,6 @@ const editorHost: EditorHost = {
   getResults: () => project.results ?? null,
   mutate: (fn) => {
     void mutateProject(fn);
-  },
-  commitNodeMove: (nodeId, original) => {
-    void commitNodeMove(nodeId, original);
   },
   moveNodeTo: (nodeId, x, y) => {
     void moveNodeTo(nodeId, x, y);

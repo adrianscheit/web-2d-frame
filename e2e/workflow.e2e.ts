@@ -162,17 +162,6 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await expect(resultPanel).toContainText("Result · Node");
   await expect(resultPanel).toContainText("Connected member end forces");
 
-  // Dragging a node moves it (in Results this asks before clearing results).
-  const midY = resultBox.y + resultBox.height / 2;
-  await page.mouse.move(rightNodeX, midY);
-  await page.mouse.down();
-  await page.mouse.move(rightNodeX - 30, midY, { steps: 4 });
-  await page.mouse.up();
-  const moveConfirm = page.locator(".modal");
-  await expect(moveConfirm).toContainText(/Clear results/i);
-  await moveConfirm.getByRole("button", { name: "Cancel" }).click();
-  await expect(moveConfirm).toBeHidden();
-
   // Indicative Checks is a diagram option printed on member labels (no dialog/table).
   await page.locator('[data-diagram="checks"]').click();
   await expect(page.locator('[data-diagram="checks"]')).toHaveAttribute("aria-pressed", "true");
@@ -334,6 +323,18 @@ test("right-click cancels, Draw/Edit selection and undo/redo", async ({ page }) 
   await expect(page.locator(".context-menu")).toHaveCount(0);
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
   await expect(panel).toBeHidden();
+
+  // Leaving Draw / Edit cancels the active Member / Move Node / Delete function.
+  await page.locator('[data-tool="member"]').click();
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
+  await page.locator('[data-tab="file"]').click();
+  await page.locator('[data-tab="draw"]').click();
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
+  await page.locator('[data-tool="move-node"]').click();
+  await expect(page.locator('[data-tool="move-node"]')).toHaveAttribute("aria-pressed", "true");
+  await page.locator('[data-tab="results"]').click();
+  await page.locator('[data-tab="draw"]').click();
+  await expect(page.locator('[data-tool="move-node"]')).toHaveAttribute("aria-pressed", "false");
 });
 
 test("ribbon groups, File library, tooltips and Esc returns to Select", async ({ page }) => {
@@ -400,7 +401,7 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(page.locator("#status-bar")).toContainText("Select tool");
 });
 
-test("member label selection, node drag, support editing and rigid group properties", async ({ page }) => {
+test("member label selection, click selection, support editing and rigid group properties", async ({ page }) => {
   await page.goto("/");
   await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
@@ -442,19 +443,20 @@ test("member label selection, node drag, support editing and rigid group propert
   await panel.locator('[data-action="rigid-create-group"]').click();
   await expect(panel.locator('[data-rigid-group]')).toHaveCount(1);
 
-  // Nodes move by default in Select.
+  // Clicking a node selects it; dragging on it pans the view instead of moving it.
   await page.mouse.click(cx - 160, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
   const yBefore = await panel.locator('[data-prop="node-y"]').inputValue();
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
   await page.mouse.move(cx - 160, cy - 40, { steps: 5 });
+  await page.mouse.move(cx - 160, cy, { steps: 5 }); // pan back to the start
   await page.mouse.up();
   const yAfter = await panel.locator('[data-prop="node-y"]').inputValue();
-  expect(yAfter).not.toBe(yBefore);
+  expect(yAfter).toBe(yBefore);
 
   // Supports are set in the Properties panel of the selected node.
-  await page.mouse.click(cx - 160, cy - 40);
+  await page.mouse.click(cx - 160, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
   await panel.locator('[data-prop="support-kind"]').selectOption("pin");
   await expect(page.locator("#status-bar")).toContainText("1 supports");
@@ -627,7 +629,7 @@ test("Delete tool deletes immediately and selection works on every tab", async (
   await expect(page.locator("#status-bar")).toContainText("Select tool");
 });
 
-test("properties panel, load selection and movable support", async ({ page }) => {
+test("properties panel, load selection and support editing", async ({ page }) => {
   await page.goto("/");
   await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
@@ -674,23 +676,23 @@ test("properties panel, load selection and movable support", async ({ page }) =>
   await panel.locator('[data-prop="member-load-magnitude"]').press("Enter");
   await expect(panel.locator('[data-prop="member-load-magnitude"]')).toHaveValue("0");
 
-  // Add a pin support in the left node's Properties, then drag the support
-  // symbol to the right node in Select.
+  // Add a pin support in the left node's Properties.
   await page.mouse.click(cx - 160, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
   await panel.locator('[data-prop="support-kind"]').selectOption("pin");
   await expect(page.locator("#status-bar")).toContainText("1 supports");
-  await page.mouse.move(cx - 160, cy + 20); // support symbol below the left node
-  await page.mouse.down();
-  await page.mouse.move(cx + 160, cy, { steps: 8 });
-  await page.mouse.up();
-  await expect(page.locator("#status-bar")).toContainText("1 supports");
 
-  // The support is now on the right node (Properties) and not on the left node.
-  await page.mouse.click(cx + 160, cy);
+  // Dragging on the support symbol pans the view (net-zero pan here) and never
+  // moves the support or node.
+  await page.mouse.move(cx - 160, cy + 20);
+  await page.mouse.down();
+  await page.mouse.move(cx - 120, cy + 60, { steps: 4 });
+  await page.mouse.move(cx - 160, cy + 20, { steps: 4 });
+  await page.mouse.up();
+  await page.mouse.click(cx - 160, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
   await expect(panel.locator('[data-prop="support-kind"]')).toHaveValue("pin");
-  await page.mouse.click(cx - 160, cy);
+  await page.mouse.click(cx + 160, cy);
   await expect(panel.locator('[data-prop="support-kind"]')).toHaveValue("none");
 
   // Right-clicking never opens a context menu: it cancels like Esc and clears selection.
@@ -937,7 +939,8 @@ test("Move Node tool moves a selected node by click and merges nodes", async ({ 
   await expect(status).toContainText("Move node: click the destination point");
   await page.mouse.click(cx - 160, cy - 80);
   await expect(status).toContainText("Node moved");
-  await expect(page.locator('[data-tool="move-node"]')).toHaveAttribute("aria-pressed", "false");
+  // The Move Node tool stays active after moving a node.
+  await expect(page.locator('[data-tool="move-node"]')).toHaveAttribute("aria-pressed", "true");
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
   await expect(panel.locator('[data-prop="node-x"]')).toHaveValue("-200");
   await expect(panel.locator('[data-prop="node-y"]')).toHaveValue("100");
@@ -962,7 +965,7 @@ test("Move Node tool moves a selected node by click and merges nodes", async ({ 
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
 });
 
-test("drag and drop onto another node merges nodes and keeps selection", async ({ page }) => {
+test("dragging on a node pans the view instead of moving the node", async ({ page }) => {
   await page.goto("/");
   await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
@@ -982,15 +985,17 @@ test("drag and drop onto another node merges nodes and keeps selection", async (
   await expect(status).toContainText("2 nodes · 1 members");
 
   await page.keyboard.press("Escape");
-  // Drag the right node onto the left node: they merge and the dragged node
-  // (still selected) survives.
+  // Drag starting on the right node: the view pans 60 px left and the model is unchanged.
   await page.mouse.move(cx + 160, cy);
   await page.mouse.down();
-  await page.mouse.move(cx - 160, cy, { steps: 8 });
+  await page.mouse.move(cx + 100, cy, { steps: 6 });
   await page.mouse.up();
-  await expect(status).toContainText("1 nodes");
-  await expect(status).toContainText("0 members");
-  await expect(panel).toBeVisible();
-  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
+  await expect(status).toContainText("2 nodes · 1 members");
+  // The old right-node position is now empty canvas (click clears the selection).
+  await page.mouse.click(cx + 160, cy);
+  await expect(panel).toBeHidden();
+  // The member midpoint moved 60 px left and is still selectable.
+  await page.mouse.click(cx - 60, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
 });
 

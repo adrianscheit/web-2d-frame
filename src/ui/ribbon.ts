@@ -186,7 +186,7 @@ export function renderRibbon(
           "move-node",
           state,
           callbacks,
-          "Move a node to a clicked destination point (snapped to existing nodes first, then the grid). If a node is selected, click its new position; otherwise click a node first and then its new position. Dropping onto another node merges them. Press Esc to return to Select.",
+          "Move a node to a clicked destination point (snapped to existing nodes first, then the grid). If a node is selected, click its new position; otherwise click a node first and then its new position. The tool stays active after each move; dropping onto another node merges them. Press Esc to return to Select.",
         ),
         toolButton(
           "🗑️ Delete",

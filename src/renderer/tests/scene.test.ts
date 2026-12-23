@@ -294,4 +294,78 @@ describe("member drawing auto-dimensions", () => {
       moved.filter((p) => p.kind === "line" && p.color === COLORS.dimension),
     ).toHaveLength(0);
   });
+
+  test("hover before the first Member click shows guides without a preview line or text", () => {
+    const project = gridNodesProject();
+    const input: SceneInput = {
+      project,
+      camera: testCamera(),
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: {
+        from: { x: 0, y: 0 },
+        to: { x: 0, y: 0 },
+        length: 0,
+        angleDeg: 0,
+        nearestDistance: null,
+        fromGrid: true,
+        dimensionGuides: true,
+        preview: false,
+        dimensionText: false,
+      },
+      results: null,
+      diagramMode: "deformed",
+      deformationScale: 1,
+      showLabels: false,
+      showLoads: false,
+    };
+    const primitives = buildScene(input);
+    expect(
+      primitives.filter((p) => p.kind === "line" && p.color === COLORS.dimension).length,
+    ).toBeGreaterThan(0);
+    expect(primitives.filter((p) => p.kind === "line" && p.color === COLORS.preview)).toHaveLength(0);
+    expect(primitives.filter((p): p is TextPrimitive => p.kind === "text").some((t) => t.text.includes("L="))).toBe(false);
+  });
+
+  test("Move Node destination shows only a marker, no dimension text", () => {
+    const project = gridNodesProject();
+    const input: SceneInput = {
+      project,
+      camera: testCamera(),
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: {
+        from: { x: -2, y: 0 },
+        to: { x: 1.25, y: 0.75 },
+        length: 3.33,
+        angleDeg: 13,
+        nearestDistance: null,
+        dimensionText: false,
+        marker: true,
+      },
+      results: null,
+      diagramMode: "deformed",
+      deformationScale: 1,
+      showLabels: false,
+      showLoads: false,
+    };
+    const primitives = buildScene(input);
+    expect(
+      primitives.filter(
+        (p) => p.kind === "circle" && p.color === COLORS.preview && p.center.x === 1.25,
+      ),
+    ).toHaveLength(1);
+    expect(primitives.filter((p): p is TextPrimitive => p.kind === "text" && p.text.includes("L="))).toHaveLength(0);
+    expect(primitives.filter((p) => p.kind === "line" && p.color === COLORS.dimension)).toHaveLength(0);
+  });
 });

@@ -145,6 +145,12 @@ export interface LiveDraw {
   toGrid?: boolean;
   /** Show auto-dimension guides to the nearest nodes horizontally and vertically. */
   dimensionGuides?: boolean;
+  /** Draw the preview line (default true). */
+  preview?: boolean;
+  /** Draw the L / angle / distance text label (default true). */
+  dimensionText?: boolean;
+  /** Draw a small destination marker at `to` (Move Node destination point). */
+  marker?: boolean;
 }
 
 /**
@@ -466,17 +472,31 @@ export function buildScene(input: SceneInput): Primitive[] {
     if (input.liveDraw.dimensionGuides) {
       primitives.push(...buildDimensionGuides(input, input.liveDraw));
     }
-    primitives.push({ kind: "line", a: from, b: to, color: COLORS.preview, width: 2 });
-    const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-    primitives.push(
-      text(
-        { x: mid.x, y: mid.y + px(camera, 16) },
-        `L=${length.toFixed(3)} m  ∠${angleDeg.toFixed(1)}°` +
-          (nearestDistance !== null ? `  d=${nearestDistance.toFixed(3)} m` : ""),
-        "#0f172a",
-        { size: 12, bold: true },
-      ),
-    );
+    if (input.liveDraw.preview !== false) {
+      primitives.push({ kind: "line", a: from, b: to, color: COLORS.preview, width: 2 });
+    }
+    if (input.liveDraw.dimensionText !== false) {
+      const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+      primitives.push(
+        text(
+          { x: mid.x, y: mid.y + px(camera, 16) },
+          `L=${length.toFixed(3)} m  ∠${angleDeg.toFixed(1)}°` +
+            (nearestDistance !== null ? `  d=${nearestDistance.toFixed(3)} m` : ""),
+          "#0f172a",
+          { size: 12, bold: true },
+        ),
+      );
+    }
+    if (input.liveDraw.marker) {
+      primitives.push({
+        kind: "circle",
+        center: to,
+        radius: px(camera, 5),
+        color: COLORS.preview,
+        width: 1.5,
+        fill: true,
+      });
+    }
   }
 
   return primitives;
