@@ -28,7 +28,18 @@ declare global {
       webgl2: boolean;
       solverVersion: string | null;
     };
+    /** Defined inline in index.html so the loading/error screens work even before this module loads. */
+    __frame2dBoot?: {
+      ready(): void;
+      fail(title: string, message: string, detail?: unknown): void;
+      isReady(): boolean;
+    };
   }
+}
+
+/** Show the critical error screen (defined inline in index.html). */
+function showFatalError(title: string, message: string, detail?: unknown): void {
+  window.__frame2dBoot?.fail(title, message, detail);
 }
 
 const canvas = document.getElementById("viewport") as HTMLCanvasElement;
@@ -71,41 +82,68 @@ export function solverWorkerUrl(base: string = document.baseURI): URL {
   return new URL("./solver-worker.js", base);
 }
 
-const worker = new Worker(solverWorkerUrl(), { type: "module" });
+let worker: Worker | null = null;
 
-worker.onmessage = (event: MessageEvent<SolverResponse>) => {
-  const response = event.data;
-  if (response.type === "pong") {
-    solverVersion = response.solverVersion;
-    if (window.__frame2d) window.__frame2d.solverVersion = solverVersion;
-    workerStatus.textContent = `Solver worker v${solverVersion} ready`;
-    return;
-  }
-  if (response.type === "progress") {
-    pendingSolves.get(response.requestId)?.onProgress?.(response.progress, response.stage);
-    return;
-  }
-  const pending = pendingSolves.get(response.requestId);
-  if (!pending) return;
-  pendingSolves.delete(response.requestId);
-  if (response.type === "result") {
-    pending.resolve(response.result);
-  } else if (response.type === "error") {
-    const error = new Error(response.message) as Error & { code?: string };
-    error.code = response.code;
-    pending.reject(error);
-  }
-};
+function initSolverWorker(): void {
+  try {
+    const created = new Worker(solverWorkerUrl(), { type: "module" });
+    worker = created;
 
-worker.onerror = (event) => {
-  workerStatus.textContent = `Worker error: ${event.message}`;
-};
+    created.onmessage = (event: MessageEvent<SolverResponse>) => {
+      const response = event.data;
+      if (response.type === "pong") {
+        solverVersion = response.solverVersion;
+        if (window.__frame2d) window.__frame2d.solverVersion = solverVersion;
+        workerStatus.textContent = `Solver worker v${solverVersion} ready`;
+        return;
+      }
+      if (response.type === "progress") {
+        pendingSolves.get(response.requestId)?.onProgress?.(response.progress, response.stage);
+        return;
+      }
+      const pending = pendingSolves.get(response.requestId);
+      if (!pending) return;
+      pendingSolves.delete(response.requestId);
+      if (response.type === "result") {
+        pending.resolve(response.result);
+      } else if (response.type === "error") {
+        const error = new Error(response.message) as Error & { code?: string };
+        error.code = response.code;
+        pending.reject(error);
+      }
+    };
+
+    created.onerror = (event) => {
+      workerStatus.textContent = `Worker error: ${event.message}`;
+      showFatalError(
+        "Solver worker failed",
+        "Frame2D could not start or reach its solver worker. Reload the page to try again.",
+        event.message || "Worker error",
+      );
+    };
+
+    const ping: SolverRequest = { type: "ping" };
+    created.postMessage(ping);
+  } catch (error) {
+    worker = null;
+    workerStatus.textContent = "Solver worker unavailable";
+    showFatalError(
+      "Solver worker unavailable",
+      "Frame2D could not start its solver worker. Your browser may block Web Workers or the script failed to load.",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
 
 function solveInWorker(
   input: Project,
   onProgress?: (progress: number, stage: string) => void,
 ): Promise<SolverResult> {
   return new Promise((resolve, reject) => {
+    if (!worker) {
+      reject(new Error("The solver worker is unavailable."));
+      return;
+    }
     const requestId = `req-${++requestCounter}`;
     pendingSolves.set(requestId, { resolve, reject, onProgress });
     const { results: _ignored, ...projectInput } = input;
@@ -113,9 +151,6 @@ function solveInWorker(
     worker.postMessage(request);
   });
 }
-
-const ping: SolverRequest = { type: "ping" };
-worker.postMessage(ping);
 
 
 // --- UI state helpers ------------------------------------------------------
@@ -976,48 +1011,85 @@ const ribbonCallbacks: RibbonCallbacks = {
 
 // --- init ------------------------------------------------------------------
 
-try {
-  editor = new Editor(canvas, overlayCanvas, editorHost);
-  window.__frame2d = { webgl2: true, solverVersion: window.__frame2d?.solverVersion ?? solverVersion };
-} catch (error) {
-  workerStatus.textContent = `WebGL2 unavailable: ${error instanceof Error ? error.message : String(error)}`;
-  window.__frame2d = { webgl2: false, solverVersion: null };
-  throw error;
-}
-
-for (const tabButton of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
-  tabButton.addEventListener("click", () => {
-    const tab = tabButton.dataset.tab as RibbonTab | undefined;
-    if (tab) setActiveTab(tab);
-  });
-}
-
-document.getElementById("zoom-fit")?.addEventListener("click", () => editor.zoomToFit());
-
-document.addEventListener("keydown", (event) => {
-  const target = event.target;
-  if (
-    target instanceof HTMLElement &&
-    (target.tagName === "INPUT" ||
-      target.tagName === "TEXTAREA" ||
-      target.tagName === "SELECT" ||
-      target.isContentEditable)
-  ) {
+function startApp(): void {
+  try {
+    editor = new Editor(canvas, overlayCanvas, editorHost);
+    window.__frame2d = { webgl2: true, solverVersion: window.__frame2d?.solverVersion ?? solverVersion };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    const webgl2Unavailable = /webgl2/i.test(detail);
+    workerStatus.textContent = webgl2Unavailable ? "WebGL2 unavailable" : `Startup failed: ${detail}`;
+    window.__frame2d = { webgl2: false, solverVersion: null };
+    showFatalError(
+      webgl2Unavailable ? "WebGL2 is required" : "Frame2D could not start",
+      webgl2Unavailable
+        ? "Frame2D needs WebGL2 to render the editor. Try updating your browser or enabling hardware acceleration / WebGL in its settings."
+        : "An unexpected critical error occurred while starting the editor. Reload the page to try again.",
+      detail,
+    );
     return;
   }
-  if (!(event.ctrlKey || event.metaKey)) return;
-  const key = event.key.toLowerCase();
-  if (key === "z" && !event.shiftKey) {
-    event.preventDefault();
-    undo();
-  } else if ((key === "z" && event.shiftKey) || key === "y") {
-    event.preventDefault();
-    redo();
-  }
-});
 
-document.title = "Frame2D — 2D Frame Editor";
-setActiveTab("file");
-setStatus("Ready — draw a structure in the Draw tab");
-void showWelcome();
+  canvas.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    window.__frame2d = { webgl2: false, solverVersion };
+    workerStatus.textContent = "Graphics context lost";
+    showFatalError(
+      "Graphics context lost",
+      "The browser lost the WebGL2 graphics context. Reload the page to continue.",
+      "webglcontextlost",
+    );
+  });
+
+  try {
+    initSolverWorker();
+
+    for (const tabButton of document.querySelectorAll<HTMLButtonElement>(".ribbon__tab")) {
+      tabButton.addEventListener("click", () => {
+        const tab = tabButton.dataset.tab as RibbonTab | undefined;
+        if (tab) setActiveTab(tab);
+      });
+    }
+
+    document.getElementById("zoom-fit")?.addEventListener("click", () => editor.zoomToFit());
+
+    document.addEventListener("keydown", (event) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        redo();
+      }
+    });
+
+    document.title = "Frame2D — 2D Frame Editor";
+    setActiveTab("file");
+    setStatus("Ready — draw a structure in the Draw tab");
+  } catch (error) {
+    showFatalError(
+      "Frame2D could not start",
+      "An unexpected critical error occurred while starting the application. Reload the page to try again.",
+      error instanceof Error ? error.message : String(error),
+    );
+    return;
+  }
+
+  window.__frame2dBoot?.ready();
+  void showWelcome();
+}
+
+startApp();
 

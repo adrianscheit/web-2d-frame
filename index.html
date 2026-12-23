@@ -4,8 +4,245 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Frame2D — 2D Frame Editor</title>
+    <!-- Critical-path styles are inline so the loading / error / no-JS screens render
+         before the bundled CSS loads and even when JavaScript is disabled. -->
+    <style>
+      #boot-screen,
+      .noscript-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+        background: #f8fafc;
+        color: #0f172a;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+
+      .boot-card,
+      .noscript-screen__card {
+        width: 100%;
+        max-width: 460px;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 0.75rem;
+        box-shadow: 0 20px 50px rgb(15 23 42 / 0.15);
+        padding: 1.75rem 1.5rem;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.75rem;
+      }
+
+      .boot-spinner {
+        width: 2.5rem;
+        height: 2.5rem;
+        border: 4px solid #cbd5e1;
+        border-top-color: #2563eb;
+        border-radius: 50%;
+        animation: boot-spin 0.8s linear infinite;
+      }
+
+      @keyframes boot-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .boot-spinner {
+          animation: none;
+        }
+      }
+
+      .boot-screen__icon {
+        display: none;
+        font-size: 2.25rem;
+        line-height: 1;
+      }
+
+      .boot-screen--error .boot-spinner {
+        display: none;
+      }
+
+      .boot-screen--error .boot-screen__icon {
+        display: block;
+      }
+
+      .boot-screen__title,
+      .noscript-screen__title {
+        margin: 0;
+        font-size: 1.25rem;
+        font-weight: 700;
+      }
+
+      .boot-screen__message,
+      .noscript-screen__message {
+        margin: 0;
+        font-size: 0.9rem;
+        line-height: 1.5;
+        color: #334155;
+      }
+
+      .boot-screen__detail,
+      .noscript-screen__detail {
+        margin: 0;
+        width: 100%;
+        max-height: 8rem;
+        overflow: auto;
+        padding: 0.6rem 0.75rem;
+        border-radius: 0.4rem;
+        background: #f1f5f9;
+        color: #334155;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.75rem;
+        text-align: left;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      .boot-screen__actions {
+        display: flex;
+        justify-content: center;
+        gap: 0.5rem;
+        margin-top: 0.25rem;
+      }
+
+      .boot-screen__btn {
+        border: none;
+        border-radius: 0.375rem;
+        background: #2563eb;
+        color: #ffffff;
+        font: inherit;
+        font-size: 0.9rem;
+        font-weight: 600;
+        padding: 0.5rem 1.25rem;
+        cursor: pointer;
+      }
+
+      .boot-screen__btn:hover,
+      .boot-screen__btn:focus-visible {
+        background: #1d4ed8;
+        outline: none;
+      }
+    </style>
+    <script>
+      // Boot harness: shows the loading screen, surfaces critical startup
+      // failures (including module load / uncaught errors during boot), and
+      // hides the loading screen once the app is ready.
+      (function () {
+        function makeEl(tag, className, text) {
+          var node = document.createElement(tag);
+          if (className) node.className = className;
+          if (text !== undefined) node.textContent = text;
+          return node;
+        }
+
+        var boot = {
+          status: "loading",
+          ready: function () {
+            if (boot.status === "error") return;
+            boot.status = "ready";
+            var screen = document.getElementById("boot-screen");
+            if (screen) screen.remove();
+          },
+          fail: function (title, message, detail) {
+            boot.status = "error";
+            var screen = document.getElementById("boot-screen");
+            if (!screen) {
+              screen = document.createElement("div");
+              screen.id = "boot-screen";
+              document.body.appendChild(screen);
+            }
+            screen.className = "boot-screen boot-screen--error";
+            screen.setAttribute("role", "alert");
+            screen.setAttribute("aria-live", "assertive");
+
+            var card = makeEl("div", "boot-card");
+            var icon = makeEl("div", "boot-screen__icon", "⚠️");
+            icon.setAttribute("aria-hidden", "true");
+            card.appendChild(icon);
+            card.appendChild(makeEl("h1", "boot-screen__title", title || "Frame2D could not start"));
+            card.appendChild(
+              makeEl(
+                "p",
+                "boot-screen__message",
+                message || "An unexpected critical error occurred. Reload the page to try again.",
+              ),
+            );
+            if (detail) {
+              card.appendChild(makeEl("pre", "boot-screen__detail", String(detail)));
+            }
+            var actions = makeEl("div", "boot-screen__actions");
+            var reload = makeEl("button", "boot-screen__btn", "Reload page");
+            reload.type = "button";
+            reload.addEventListener("click", function () {
+              window.location.reload();
+            });
+            actions.appendChild(reload);
+            card.appendChild(actions);
+            screen.replaceChildren(card);
+          },
+          isReady: function () {
+            return boot.status === "ready";
+          },
+        };
+        window.__frame2dBoot = boot;
+
+        function showBootError(error) {
+          if (boot.status !== "loading") return;
+          var detail;
+          if (error && error.message) detail = error.message;
+          else if (error !== undefined && error !== null) detail = String(error);
+          boot.fail(
+            "Frame2D could not start",
+            "A critical error occurred while starting the application. Reload the page to try again.",
+            detail,
+          );
+        }
+
+        window.addEventListener(
+          "error",
+          function (event) {
+            showBootError(event.error || { message: event.message || "Failed to load the application script." });
+          },
+          true,
+        );
+        window.addEventListener("unhandledrejection", function (event) {
+          showBootError(event.reason);
+        });
+      })();
+    </script>
   </head>
   <body>
+    <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
+      <div class="boot-card">
+        <div class="boot-screen__icon" aria-hidden="true">⚠️</div>
+        <div class="boot-spinner" aria-hidden="true"></div>
+        <h1 class="boot-screen__title">Loading Frame2D…</h1>
+        <p class="boot-screen__message">Preparing the WebGL2 editor and solver…</p>
+      </div>
+    </div>
+    <noscript>
+      <style>
+        #boot-screen {
+          display: none;
+        }
+      </style>
+      <div class="noscript-screen" role="alert">
+        <div class="noscript-screen__card">
+          <div class="boot-screen__icon" style="display: block; font-size: 2.25rem" aria-hidden="true">⚠️</div>
+          <h1 class="noscript-screen__title">JavaScript is required</h1>
+          <p class="noscript-screen__message">
+            Frame2D is a client-side editor and solver and needs JavaScript to run. Enable JavaScript in your
+            browser settings and reload the page.
+          </p>
+        </div>
+      </div>
+    </noscript>
     <div id="app">
       <header class="ribbon" aria-label="Frame2D ribbon">
         <div class="ribbon__top">
