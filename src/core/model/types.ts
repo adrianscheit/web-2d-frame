@@ -1,7 +1,7 @@
 /**
  * Frame2D domain model.
  *
- * STRICT SI RULE (see AGENTIC.md §2): the domain model, project JSON and solver
+ * STRICT SI RULE (see AGENTS.md §2): the domain model, project JSON and solver
  * always use SI base units:
  *   length m, force N, moment N·m, stress/modulus Pa, area m²,
  *   second moment of area m⁴, gravity g in m/s², density kg/m³.

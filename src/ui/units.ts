@@ -1,5 +1,5 @@
 /**
- * Presentation-only unit conversion (AGENTIC.md §2).
+ * Presentation-only unit conversion (AGENTS.md §2).
  *
  * The domain model, project JSON and solver are strictly SI. These helpers are
  * used ONLY by the UI to display/edit values in the user's chosen units.

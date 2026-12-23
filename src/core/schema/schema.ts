@@ -2,7 +2,7 @@
  * Project JSON schema validation and migration.
  *
  * All project data is untrusted input (loaded from user files), so validation
- * is strict and bounded (see AGENTIC.md §1 data ownership and security notes).
+ * is strict and bounded (see AGENTS.md §1 data ownership and security notes).
  */
 import {
   DEFAULT_DISPLAY_UNITS,

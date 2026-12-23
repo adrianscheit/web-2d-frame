@@ -1,7 +1,7 @@
 /**
  * Pure model-editing operations (no UI/WebGL dependencies).
  *
- * Implements domain rules from AGENTIC.md §4: automatic member splitting when
+ * Implements domain rules from AGENTS.md §4: automatic member splitting when
  * connecting mid-span, orphan-node cleanup, and rigid connection groups.
  */
 import type {

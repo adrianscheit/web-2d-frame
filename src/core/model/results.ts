@@ -1,5 +1,5 @@
 /**
- * Solver result types (strict SI units, see AGENTIC.md §2).
+ * Solver result types (strict SI units, see AGENTS.md §2).
  *
  * These types live in `core/model` so the project JSON schema can embed
  * results (solved project files) without `core` depending on `solver`.

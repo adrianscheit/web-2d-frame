@@ -2,7 +2,7 @@
  * Direct Stiffness Method orchestrator for 2D frames.
  *
  * Pure TypeScript (no DOM/WebGL) so it can run inside a WebWorker and in unit
- * tests. All values are strict SI (see AGENTIC.md §2).
+ * tests. All values are strict SI (see AGENTS.md §2).
  */
 import type { Member, MemberLoadDistribution, Project } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";

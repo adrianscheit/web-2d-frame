@@ -3,7 +3,7 @@
  * WebWorker entry point for the Frame2D direct stiffness solver.
  *
  * The solver always runs off the main thread so the editor can pause behind a
- * progress modal while solving (AGENTIC.md §3).
+ * progress modal while solving (AGENTS.md §3).
  */
 import type { Project } from "../core/model/types.ts";
 import type { SolverResult } from "../core/model/results.ts";
