@@ -21,6 +21,7 @@ import { openQuantitiesDialog } from "./quantities-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
 import { downloadText, pickTextFile, projectFilename } from "./io.ts";
 import { lengthUnitLabel, forceUnitLabel, stressUnitLabel } from "./units.ts";
+import { formatTechStatus } from "./status-tech.ts";
 
 declare global {
   interface Window {
@@ -46,7 +47,8 @@ const canvas = document.getElementById("viewport") as HTMLCanvasElement;
 const overlayCanvas = document.getElementById("overlay") as HTMLCanvasElement;
 const ribbonPanel = document.getElementById("ribbon-panel") as HTMLElement;
 const workerStatus = document.getElementById("worker-status") as HTMLElement;
-const statusBar = document.getElementById("status-bar") as HTMLElement;
+const statusMain = document.getElementById("status-main") as HTMLElement;
+const statusTech = document.getElementById("status-tech") as HTMLElement;
 const propertiesPanel = document.getElementById("properties-panel") as HTMLElement;
 const modalRoot = document.getElementById("modal-root") as HTMLElement;
 
@@ -184,8 +186,25 @@ function updateStatusBar(): void {
         : "🔒 Read-only",
   ];
   if (statusMessage) parts.push(statusMessage);
-  statusBar.textContent = parts.join("  |  ");
-  statusBar.title = validation.issues.map((i) => `${i.severity}: ${i.message}`).join("\n");
+  statusMain.textContent = parts.join("  |  ");
+  statusMain.title = validation.issues.map((i) => `${i.severity}: ${i.message}`).join("\n");
+}
+
+/** Refresh the right-aligned live technical readout (hardware acceleration, FPS, frame time, canvas). */
+function updateTechStatus(): void {
+  const stats = editor ? editor.getRenderStats() : null;
+  const items = formatTechStatus(window.__frame2d?.webgl2 === true, stats);
+  statusTech.replaceChildren(
+    ...items.map((text, index) => {
+      const item = document.createElement("span");
+      item.className = "status-bar__tech-item";
+      item.textContent = text;
+      if (index === 0) item.title = "WebGL2 hardware-accelerated rendering is active.";
+      return item;
+    }),
+  );
+  statusTech.title =
+    "Live technical readout: hardware acceleration (WebGL2), FPS while rendering, last frame time, canvas size / pixel ratio, zoom.";
 }
 
 function refreshRibbon(): void {
@@ -1087,6 +1106,8 @@ function startApp(): void {
     return;
   }
 
+  updateTechStatus();
+  window.setInterval(updateTechStatus, 500);
   window.__frame2dBoot?.ready();
   void showWelcome();
 }

@@ -503,6 +503,7 @@ body,
   height: 1.75rem;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 1rem;
   padding: 0 0.75rem;
   font-size: 0.72rem;
@@ -511,8 +512,22 @@ body,
   color: #334155;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   z-index: 11;
+}
+
+.status-bar__main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-bar__tech {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
 }
 
 .modal-backdrop {

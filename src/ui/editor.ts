@@ -23,6 +23,7 @@ import {
   nearestNodeDistance,
 } from "./hit-test.ts";
 import { lengthUnitLabel, toDisplayLength } from "./units.ts";
+import type { RenderStats } from "./status-tech.ts";
 
 export type Tool =
   | "select"
@@ -86,6 +87,8 @@ export class Editor {
   private readonly gl: GLRenderer;
   private readonly overlay: TextOverlay;
   private raf = 0;
+  private renderTimestamps: number[] = [];
+  private lastFrameMs = 0;
   private panState: {
     x: number;
     y: number;
@@ -159,7 +162,29 @@ export class Editor {
     });
   }
 
+  /** Live render statistics for the technical status readout. */
+  getRenderStats(): RenderStats {
+    const now = performance.now();
+    this.pruneRenderTimestamps(now);
+    return {
+      fps: this.renderTimestamps.length > 0 ? this.renderTimestamps.length : null,
+      lastFrameMs: this.lastFrameMs,
+      width: this.camera.width,
+      height: this.camera.height,
+      dpr: window.devicePixelRatio || 1,
+      scale: this.camera.scale,
+    };
+  }
+
+  private pruneRenderTimestamps(now: number): void {
+    const cutoff = now - 1000;
+    while (this.renderTimestamps.length > 0 && this.renderTimestamps[0]! < cutoff) {
+      this.renderTimestamps.shift();
+    }
+  }
+
   render(): void {
+    const start = performance.now();
     const project = this.host.getProject();
     const validation = validateProject(project);
     const scene = buildScene({
@@ -187,6 +212,10 @@ export class Editor {
     const texts = scene.filter((p): p is TextPrimitive => p.kind === "text");
     this.gl.render(scene, this.camera, BACKGROUND);
     this.overlay.render(texts, this.camera);
+    const end = performance.now();
+    this.lastFrameMs = end - start;
+    this.renderTimestamps.push(end);
+    this.pruneRenderTimestamps(end);
     this.updateGridJump(project);
   }
 

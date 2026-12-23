@@ -22,6 +22,10 @@ test("app shell loads, WebGL2 initializes and the solver worker responds", async
     timeout: 10_000,
   });
 
+  // The right-aligned technical readout labels WebGL2 support as Hardware acceleration.
+  await expect(page.locator("#status-tech")).toContainText("Hardware acceleration");
+  await expect(page.locator("#status-tech")).toContainText("ms");
+
   const state = await page.evaluate(() => window.__frame2d);
   expect(state?.webgl2).toBe(true);
   expect(state?.solverVersion).toBeTruthy();

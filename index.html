@@ -277,7 +277,10 @@
           </button>
         </div>
         <aside id="properties-panel" class="properties-panel" aria-label="Properties"></aside>
-        <div class="status-bar" id="status-bar" aria-live="polite"></div>
+        <div class="status-bar" id="status-bar">
+          <span class="status-bar__main" id="status-main" aria-live="polite"></span>
+          <span class="status-bar__tech" id="status-tech" aria-label="Technical status"></span>
+        </div>
       </main>
       <div id="modal-root"></div>
     </div>

@@ -12,6 +12,11 @@ Detailed, user-facing description of what Frame2D does. For setup, see the [READ
 * **Solver:** Run solver with a progress modal. Gravity $g$ and member self-weight (enabled by default) live in **Project Options** and are saved per project.
 * **Results:** read-only view with always-visible reactions and a Diagrams selector: $N$, $T$, $M$, Displacement, Deformed Shape (default) or Indicative Checks (no "None" option). Displacement diagrams sample the exact Euler–Bernoulli elastic curve along each member. Indicative check results (elastic stress, simplified EC3 §6.3.1 buckling reduction, utilization, deflection vs. $L/250$) are printed in each member label as colorized multi-line text (green/red) — no dialog or table, and no technical member IDs. A short educational-only remark in the Properties panel explains the scope and limitations of the checks. Click-select and drag-pan work as in Draw / Edit; the Properties panel shows the computed results.
 
+## Status bar
+
+* Left-aligned model summary: node/member/support counts, validator status, display units, edit mode (Editable / Read-only) and the latest action message.
+* Right-aligned live technical readout: **🖥️ Hardware acceleration** (WebGL2 rendering status), render FPS while interacting (or Idle), last frame time in ms, canvas CSS size / device pixel ratio and zoom in px/m.
+
 ## Canvas aids
 
 * Grid, labels and loads are always displayed (no view toggles).
