@@ -397,6 +397,19 @@ export function removeNode(project: Project, nodeId: string): void {
   removeOrphanNodes(project);
 }
 
+/**
+ * Whether rigid-group membership at a node can affect the analysis.
+ *
+ * A fixed support constrains every rotational DOF at the node, so grouping
+ * member ends into rigid groups is meaningless there (the solver ignores the
+ * distinctions). Pin and roller supports leave rotation free, so rigid groups
+ * remain effective. The stored data is never deleted: changing the support back
+ * to pin/roller makes existing groups effective again.
+ */
+export function rigidGroupsEffective(node: Pick<Node, "support">): boolean {
+  return node.support !== "fixed";
+}
+
 /** Resolved rigid groups at a node (explicit or the default single group). */
 export function resolvedGroups(project: Project, nodeId: string): string[][] {
   const incident = incidentMembers(project, nodeId).map((m) => m.id);

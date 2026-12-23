@@ -106,6 +106,14 @@ export function validateProject(project: Project): ValidationReport {
   // --- rigid groups --------------------------------------------------------
   for (const node of project.nodes) {
     if (!node.rigidGroups) continue;
+    if (node.support === "fixed" && node.rigidGroups.some((group) => group.length >= 2)) {
+      add({
+        severity: "warning",
+        code: "rigid-group-ignored",
+        message: `Rigid groups at fixed-support node ${node.id} have no effect (rotations are fully constrained)`,
+        nodeId: node.id,
+      });
+    }
     const incidentMembers = new Set(incident.get(node.id) ?? []);
     for (const group of node.rigidGroups) {
       for (const memberId of group) {

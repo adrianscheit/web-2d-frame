@@ -23,6 +23,7 @@ import {
   incidentMembers,
   memberLoadValues,
   resolvedGroups,
+  rigidGroupsEffective,
   type MemberLoadValues,
 } from "../core/model/editing.ts";
 import { button, el, field, numberInput, select } from "./dom.ts";
@@ -617,6 +618,15 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
     .map((group, rawIndex) => ({ group, rawIndex }))
     .filter(({ group }) => group.length >= 2);
   container.append(el("h3", { class: "props-section-title", text: "Rigid groups" }));
+  if (!rigidGroupsEffective(node)) {
+    container.append(
+      el("p", {
+        class: "props-note",
+        text: "Fixed support constrains all rotations — rigid groups at this node have no effect. Stored groups are kept and become active again with a pin or roller support.",
+      }),
+    );
+    return;
+  }
   if (rawGroups.length === 0) {
     container.append(
       el("p", { class: "props-note", text: "No incident members at this node." }),

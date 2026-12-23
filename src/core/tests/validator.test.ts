@@ -71,6 +71,32 @@ describe("validateProject", () => {
     expect(report.warnings.some((w) => w.code === "rigid-group-non-incident")).toBe(true);
   });
 
+  test("warns that rigid groups have no effect at a fixed support", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addNode(p, "n3", 4, 4);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addSupport(p, "n2", "fixed");
+    p.nodes.find((n) => n.id === "n2")!.rigidGroups = [["m1", "m2"]];
+    const report = validateProject(p);
+    expect(report.warnings.some((w) => w.code === "rigid-group-ignored" && w.nodeId === "n2")).toBe(true);
+  });
+
+  test("does not warn about rigid groups at pin or roller supports", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addNode(p, "n3", 4, 4);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addSupport(p, "n2", "roller");
+    p.nodes.find((n) => n.id === "n2")!.rigidGroups = [["m1", "m2"]];
+    const report = validateProject(p);
+    expect(report.warnings.some((w) => w.code === "rigid-group-ignored")).toBe(false);
+  });
+
   test("flags duplicate node ids", () => {
     const p = makeProject();
     addNode(p, "n1", 0, 0);

@@ -278,6 +278,8 @@ export function hitRigidArc(
   for (const [nodeId, groups] of dofMap.groupsByNode) {
     const node = nodeById.get(nodeId);
     if (!node) continue;
+    // Inactive at fixed supports: rigid-group circles are not drawn there.
+    if (node.support === "fixed") continue;
     const distance = Math.hypot(point.x - node.x, point.y - node.y);
     const visibleGroups = groups.filter((group) => group.length >= 2);
     for (let gi = 0; gi < visibleGroups.length; gi++) {

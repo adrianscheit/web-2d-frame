@@ -2,11 +2,11 @@
  * Pure scene builder: converts the domain model + UI state into renderable
  * primitives (world coordinates). Testable without WebGL.
  */
-import type { DisplayUnits, Member, Project } from "../core/model/types.ts";
+import type { DisplayUnits, Member, Node, Project } from "../core/model/types.ts";
 import { distributionFactor } from "../core/model/types.ts";
 import type { DiagramPoint, MemberResult, SolverResult } from "../core/model/results.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
-import { memberLoadValues } from "../core/model/editing.ts";
+import { memberLoadValues, rigidGroupsEffective } from "../core/model/editing.ts";
 import { sampleMemberDeformation } from "../core/model/deformation.ts";
 import { computeIndicativeChecks, type MemberCheck } from "../core/checks/indicative.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
@@ -762,14 +762,18 @@ function buildReactions(input: SceneInput, nodeById: Map<string, { x: number; y:
 
 function buildRigidArcs(
   input: SceneInput,
-  nodeById: Map<string, { x: number; y: number }>,
+  nodeById: Map<string, Node>,
   dofMap: ReturnType<typeof buildDofMap>,
 ): Primitive[] {
-  const { camera } = input;
+  const { camera, project } = input;
   const primitives: Primitive[] = [];
+  const memberById = new Map(project.members.map((member) => [member.id, member]));
   for (const [nodeId, groups] of dofMap.groupsByNode) {
     const node = nodeById.get(nodeId);
     if (!node) continue;
+    // A fixed support constrains every rotation: rigid groups have no effect,
+    // so do not draw them (the stored data is kept for other support kinds).
+    if (!rigidGroupsEffective(node)) continue;
     const visibleGroups = groups.filter((group) => group.length >= 2);
     for (let gi = 0; gi < visibleGroups.length; gi++) {
       const group = visibleGroups[gi]!;
@@ -789,6 +793,32 @@ function buildRigidArcs(
         color,
         width: selected || hovered ? 3 : 1.75,
       });
+      // Membership dots: one filled dot on the group's circle along each member
+      // axis, so it is visible which member ends belong to which circle.
+      for (const key of group) {
+        const memberId = key.split("|")[0]!;
+        const member = memberById.get(memberId);
+        if (!member) continue;
+        const otherId = member.nodeI === nodeId ? member.nodeJ : member.nodeI;
+        const other = nodeById.get(otherId);
+        if (!other) continue;
+        const dx = other.x - node.x;
+        const dy = other.y - node.y;
+        const len = Math.hypot(dx, dy);
+        if (len === 0) continue;
+        const dot = {
+          x: node.x + (dx / len) * radius,
+          y: node.y + (dy / len) * radius,
+        };
+        primitives.push({
+          kind: "circle",
+          center: dot,
+          radius: px(camera, 3),
+          color,
+          width: 1,
+          fill: true,
+        });
+      }
     }
   }
   return primitives;

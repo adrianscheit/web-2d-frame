@@ -10,7 +10,7 @@ import {
   type SceneInput,
 } from "../scene.ts";
 import { analyzeProject } from "../../solver/analyze.ts";
-import { addNode, addUdl, makeProject, simplySupportedBeam } from "../../test/fixtures.ts";
+import { addMember, addNode, addSupport, addUdl, makeProject, simplySupportedBeam } from "../../test/fixtures.ts";
 import { COLORS, type PolylinePrimitive, type TextPrimitive } from "../primitives.ts";
 
 function testCamera(): Camera {
@@ -146,6 +146,65 @@ describe("member label wrapping and indicative checks", () => {
     expect(label!.lineColors).toHaveLength(lines.length);
     // First line is the material · section label in its neutral color.
     expect(label!.lineColors![0]).toBe("#475569");
+  });
+});
+
+describe("rigid group rendering", () => {
+  function sceneInput(project: ReturnType<typeof makeProject>): SceneInput {
+    return {
+      project,
+      camera: testCamera(),
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: null,
+      results: null,
+      diagramMode: "deformed",
+      deformationScale: 1,
+      showLabels: false,
+      showLoads: false,
+    };
+  }
+
+  function cornerProject(): ReturnType<typeof makeProject> {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addNode(p, "n3", 4, 4);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    return p;
+  }
+
+  test("draws one membership dot per member end on the rigid-group circle", () => {
+    const p = cornerProject();
+    addSupport(p, "n2", "pin");
+    const primitives = buildScene(sceneInput(p));
+    const camera = testCamera();
+    const dotRadius = 3 / camera.scale;
+    const dots = primitives.filter(
+      (prim) => prim.kind === "circle" && prim.fill === true && Math.abs(prim.radius - dotRadius) < 1e-9,
+    );
+    expect(dots).toHaveLength(2);
+    // Dots lie on the ring along the member axes: m1 points -X, m2 points +Y.
+    const ring = 16 / camera.scale;
+    const centers = dots.map((d) => (d as { center: { x: number; y: number } }).center);
+    expect(centers.some((c) => Math.abs(c.x - (4 - ring)) < 1e-9 && Math.abs(c.y) < 1e-9)).toBe(true);
+    expect(centers.some((c) => Math.abs(c.x - 4) < 1e-9 && Math.abs(c.y - ring) < 1e-9)).toBe(true);
+  });
+
+  test("hides rigid-group circles at a fixed support (they have no effect)", () => {
+    const p = cornerProject();
+    addSupport(p, "n2", "fixed");
+    const primitives = buildScene(sceneInput(p));
+    const fullRings = primitives.filter(
+      (prim) => prim.kind === "arc" && Math.abs(prim.endAngle - Math.PI * 2) < 1e-9,
+    );
+    expect(fullRings).toHaveLength(0);
   });
 });
 
