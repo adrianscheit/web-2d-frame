@@ -466,8 +466,9 @@ test("node properties list connected members with editable angles; rigid group a
   await expect(panel).toContainText("Connected members");
   await expect(panel.locator("[data-connected-member]")).toHaveCount(2);
 
-  // Connected-member angles are always editable inputs, even inside a rigid group.
+  // Connected-member angles and lengths are always editable inputs, even inside a rigid group.
   await expect(panel.locator('input[data-prop="connected-member-angle"]')).toHaveCount(2);
+  await expect(panel.locator('input[data-prop="connected-member-length"]')).toHaveCount(2);
   // Rigid-group angles are display-only spans (never editable).
   await expect(panel.locator('input[data-prop="rigid-group-angle"]')).toHaveCount(0);
   await expect(panel.locator('[data-prop="rigid-group-angle"]')).toHaveCount(2);
@@ -481,6 +482,12 @@ test("node properties list connected members with editable angles; rigid group a
   await angleInput.fill("0");
   await angleInput.press("Enter");
   await expect(panel.locator('input[data-prop="connected-member-angle"]').first()).toHaveValue("0");
+
+  // Editing a connected-member length moves only the other node (angle preserved).
+  const lengthInput = panel.locator('input[data-prop="connected-member-length"]').first();
+  await lengthInput.fill("1");
+  await lengthInput.press("Enter");
+  await expect(panel.locator('input[data-prop="connected-member-length"]').first()).toHaveValue("1");
 
   // Breaking the rigid group keeps the connected-member angles editable and
   // reveals the Create rigid group button (2 non-rigid members).

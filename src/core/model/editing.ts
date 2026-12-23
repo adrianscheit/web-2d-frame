@@ -597,6 +597,29 @@ export function setMemberAngleAtNode(
   other.y = cleanCoordinate(node.y + length * dir.y);
 }
 
+/** Resize a member by moving its other end along its direction around `nodeId`. */
+export function setMemberLengthAtNode(
+  project: Project,
+  nodeId: string,
+  memberId: string,
+  length: number,
+): void {
+  if (!Number.isFinite(length) || !(length > 0)) return;
+  const node = project.nodes.find((n) => n.id === nodeId);
+  const member = project.members.find((m) => m.id === memberId);
+  if (!node || !member) return;
+  if (member.nodeI !== nodeId && member.nodeJ !== nodeId) return;
+  const otherId = member.nodeI === nodeId ? member.nodeJ : member.nodeI;
+  const other = project.nodes.find((n) => n.id === otherId);
+  if (!other) return;
+  const currentLength = Math.hypot(other.x - node.x, other.y - node.y);
+  if (currentLength === 0) return;
+  const dirX = (other.x - node.x) / currentLength;
+  const dirY = (other.y - node.y) / currentLength;
+  other.x = cleanCoordinate(node.x + length * dirX);
+  other.y = cleanCoordinate(node.y + length * dirY);
+}
+
 /** Set a node position without merging coincident nodes (used during drags). */
 export function setNodePosition(project: Project, nodeId: string, x: number, y: number): void {
   const node = project.nodes.find((n) => n.id === nodeId);

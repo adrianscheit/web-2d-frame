@@ -74,6 +74,7 @@ export interface PropertiesContext {
   onDeleteMember(memberId: string): void;
   onSplitMember(memberId: string): void;
   onMemberAngleAtNode(nodeId: string, memberId: string, angleDeg: number): void;
+  onMemberLengthAtNode(nodeId: string, memberId: string, length: number): void;
   onAddToRigidGroup(nodeId: string, groupIndex: number, memberId: string): void;
   onRemoveFromRigidGroup(nodeId: string, groupIndex: number, memberId: string): void;
   onCreateRigidGroup(nodeId: string, memberIds: string[]): void;
@@ -444,6 +445,7 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
 interface MemberAtNodeInfo {
   description: string;
   angle: number;
+  length: number;
 }
 
 function describeMemberAtNode(
@@ -463,6 +465,7 @@ function describeMemberAtNode(
   return {
     description: `${material} · ${section} · ${formatLength(length, project.options.units.lengthUnit, 2)}`,
     angle,
+    length,
   };
 }
 
@@ -486,9 +489,10 @@ function renderConnectedMembersSection(
   container.append(
     el("p", {
       class: "props-note",
-      text: "Change an angle to move (rotate) the member around this node.",
+      text: "Change an angle to rotate the member around this node, or its length to move only the other end.",
     }),
   );
+  const unit = project.options.units.lengthUnit;
   const list = el("div", { class: "props-member-list" });
   for (const member of incident) {
     const info = describeMemberAtNode(project, node, member, materials, sections);
@@ -501,12 +505,23 @@ function renderConnectedMembersSection(
       const value = Number(angleInput.value);
       if (Number.isFinite(value)) ctx.onMemberAngleAtNode(node.id, member.id, value);
     });
+    const lengthInput = numberInput(cleanDisplayNumber(toDisplayLength(info.length, unit)), {
+      "data-prop": "connected-member-length",
+    });
+    lengthInput.addEventListener("change", () => {
+      const value = fromDisplayLength(Number(lengthInput.value), unit);
+      if (Number.isFinite(value) && value > 0) {
+        ctx.onMemberLengthAtNode(node.id, member.id, value);
+      }
+    });
     const row = el(
       "div",
       { class: "props-member-row", attrs: { "data-connected-member": member.id } },
       el("span", { class: "props-label", text: info.description }),
       el("span", { class: "props-label", text: "∠ (°)" }),
       angleInput,
+      el("span", { class: "props-label", text: `L (${lengthUnitLabel(unit)})` }),
+      lengthInput,
     );
     list.append(row);
   }

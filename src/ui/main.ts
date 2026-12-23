@@ -638,6 +638,9 @@ const propertiesContext: PropertiesContext = {
   onMemberAngleAtNode: (nodeId, memberId, angleDeg) => {
     void mutateProject((p) => editing.setMemberAngleAtNode(p, nodeId, memberId, angleDeg));
   },
+  onMemberLengthAtNode: (nodeId, memberId, length) => {
+    void mutateProject((p) => editing.setMemberLengthAtNode(p, nodeId, memberId, length));
+  },
   onAddToRigidGroup: (nodeId, groupIndex, memberId) => {
     void mutateProject((p) => editing.addToRigidGroup(p, nodeId, groupIndex, memberId));
   },

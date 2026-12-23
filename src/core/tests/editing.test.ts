@@ -26,6 +26,7 @@ import {
   resolvedGroups,
   sectionOrigin,
   setMemberAngleAtNode,
+  setMemberLengthAtNode,
   setMemberLoad,
   setMemberUdl,
   setRigidGroups,
@@ -457,6 +458,36 @@ describe("rigid group drag pairs and editable angles", () => {
     const n2 = p.nodes.find((n) => n.id === "n2")!;
     expect(n2.x).toBeCloseTo(0, 9);
     expect(n2.y).toBeCloseTo(4, 9);
+  });
+
+  test("setMemberLengthAtNode moves the other end along the same direction", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 3, 4);
+    addMember(p, "m1", "n1", "n2");
+    setMemberLengthAtNode(p, "n1", "m1", 10);
+    const n2 = p.nodes.find((n) => n.id === "n2")!;
+    expect(n2.x).toBeCloseTo(6, 9);
+    expect(n2.y).toBeCloseTo(8, 9);
+
+    // Works from the J end too, anchoring the other node.
+    setMemberLengthAtNode(p, "n2", "m1", 5);
+    const n1 = p.nodes.find((n) => n.id === "n1")!;
+    expect(n1.x).toBeCloseTo(3, 9);
+    expect(n1.y).toBeCloseTo(4, 9);
+  });
+
+  test("setMemberLengthAtNode ignores non-positive or non-finite lengths", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addMember(p, "m1", "n1", "n2");
+    setMemberLengthAtNode(p, "n1", "m1", 0);
+    setMemberLengthAtNode(p, "n1", "m1", -2);
+    setMemberLengthAtNode(p, "n1", "m1", Number.NaN);
+    const n2 = p.nodes.find((n) => n.id === "n2")!;
+    expect(n2.x).toBeCloseTo(4, 9);
+    expect(n2.y).toBeCloseTo(0, 9);
   });
 
   test("setMemberAngleAtNode follows 0° right, 90° up, 180° left, 270°/−90° down", () => {
