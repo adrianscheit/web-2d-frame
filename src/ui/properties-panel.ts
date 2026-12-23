@@ -77,6 +77,7 @@ export interface PropertiesContext {
   onMemberLengthAtNode(nodeId: string, memberId: string, length: number): void;
   onAddToRigidGroup(nodeId: string, groupIndex: number, memberId: string): void;
   onRemoveFromRigidGroup(nodeId: string, groupIndex: number, memberId: string): void;
+  onRemoveMemberFromRigidGroups(nodeId: string, memberId: string): void;
   onCreateRigidGroup(nodeId: string, memberIds: string[]): void;
   onBreakRigidGroups(nodeId: string): void;
   onConnectAllRigid(nodeId: string): void;
@@ -371,6 +372,64 @@ function renderNodeResultsSection(
   return true;
 }
 
+/** Rigid status of a member end at a node (a rigid group needs at least 2 ends). */
+function memberEndRigidity(
+  project: Project,
+  nodeId: string,
+  memberId: string,
+): { rigid: boolean; groupSize: number } {
+  const group = resolvedGroups(project, nodeId).find((item) => item.includes(memberId));
+  if (!group || group.length < 2) return { rigid: false, groupSize: group?.length ?? 0 };
+  return { rigid: true, groupSize: group.length };
+}
+
+function renderMemberRigidSection(
+  container: HTMLElement,
+  ctx: PropertiesContext,
+  member: Member,
+): void {
+  const ends: { label: string; nodeId: string; suffix: string }[] = [
+    { label: "End I", nodeId: member.nodeI, suffix: "i" },
+    { label: "End J", nodeId: member.nodeJ, suffix: "j" },
+  ];
+  const rows = ends.map((end) => {
+    const status = memberEndRigidity(ctx.project, end.nodeId, member.id);
+    const row = el(
+      "div",
+      { class: "rigid-props-row" },
+      el("span", { class: "props-label", text: end.label }),
+      el("span", {
+        class: "props-value",
+        text: status.rigid ? `Rigid (group of ${status.groupSize})` : "Hinged (independent)",
+        attrs: { "data-prop": `member-end-${end.suffix}-rigid` },
+      }),
+    );
+    if (status.rigid) {
+      row.append(
+        button(
+          "🔓 Remove from rigid group",
+          () => ctx.onRemoveMemberFromRigidGroups(end.nodeId, member.id),
+          {
+            class: "btn btn--small",
+            title:
+              "Release this member end from its rigid group. A group left with fewer than 2 members is removed entirely.",
+            attrs: { "data-action": `member-rigid-remove-${end.suffix}` },
+          },
+        ),
+      );
+    }
+    return row;
+  });
+  container.append(
+    el("h3", { class: "props-section-title", text: "Rigid connections" }),
+    el("p", {
+      class: "props-note",
+      text: "Each end is rigidly connected to the other members at its node, or hinged (rotates independently).",
+    }),
+    ...rows,
+  );
+}
+
 function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, member: Member): void {
   container.classList.add("properties-panel--selected");
   const nodeI = ctx.project.nodes.find((n) => n.id === member.nodeI);
@@ -443,6 +502,9 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
         attrs: { "data-prop": "member-mass" },
       }),
     ),
+  );
+  renderMemberRigidSection(container, ctx, member);
+  container.append(
     el("h3", { class: "props-section-title", text: "Member load" }),
     field(`Magnitude (${distributedUnitLabel(forceUnit)})`, magInput),
     field("Angle (°)", angleInput),

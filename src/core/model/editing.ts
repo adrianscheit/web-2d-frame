@@ -493,6 +493,26 @@ export function removeFromRigidGroup(
   normalizeGroups(project, nodeId, updated);
 }
 
+/**
+ * Remove a member end from every rigid group at a node. Groups left with fewer
+ * than 2 members are dropped completely (they cease to be rigid groups), so the
+ * removed member and its former partners hinge independently.
+ */
+export function removeMemberFromRigidGroups(
+  project: Project,
+  nodeId: string,
+  memberId: string,
+): void {
+  const groups = resolvedGroups(project, nodeId);
+  const updated: string[][] = [];
+  for (const group of groups) {
+    if (group.length < 2) continue;
+    const filtered = group.filter((id) => id !== memberId);
+    if (filtered.length >= 2) updated.push(filtered);
+  }
+  normalizeGroups(project, nodeId, updated);
+}
+
 /** Connect all incident member ends at a node into a single rigid group. */
 export function connectAllRigidGroups(project: Project, nodeId: string): void {
   const incident = incidentMembers(project, nodeId).map((m) => m.id);

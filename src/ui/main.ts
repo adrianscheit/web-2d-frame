@@ -526,10 +526,7 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
         { label: "⬇️ Add/edit nodal load…", onSelect: () => void editNodalLoad(nodeId) },
         {
           label: "📏 Draw member from here",
-          onSelect: () => {
-            editor.setTool("member");
-            refreshRibbon();
-          },
+          onSelect: () => editor.startMemberFrom(target.world),
         },
         { label: "🗑️ Delete node", onSelect: () => deleteNode(nodeId) },
       );
@@ -563,10 +560,7 @@ function openContextMenu(clientX: number, clientY: number, target: ContextTarget
       items.push(
         {
           label: "📏 Draw member from here",
-          onSelect: () => {
-            editor.setTool("member");
-            refreshRibbon();
-          },
+          onSelect: () => editor.startMemberFrom(target.world),
         },
         { label: "🧱 Add pin support here", onSelect: () => addSupportAtPoint(target.world, "pin") },
         { label: "🧱 Add roller support here", onSelect: () => addSupportAtPoint(target.world, "roller") },
@@ -700,6 +694,9 @@ const propertiesContext: PropertiesContext = {
   },
   onRemoveFromRigidGroup: (nodeId, groupIndex, memberId) => {
     void mutateProject((p) => editing.removeFromRigidGroup(p, nodeId, groupIndex, memberId));
+  },
+  onRemoveMemberFromRigidGroups: (nodeId, memberId) => {
+    void mutateProject((p) => editing.removeMemberFromRigidGroups(p, nodeId, memberId));
   },
   onCreateRigidGroup: (nodeId, memberIds) => {
     void mutateProject((p) => editing.createRigidGroupFromMembers(p, nodeId, memberIds));

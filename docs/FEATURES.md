@@ -33,7 +33,7 @@ Visible on **every ribbon tab** whenever a node or member is selected, hidden wh
 * When results exist, a **Result · Member** section appears on top with summary values (max |N|/|T|/|M|/|δ|, end forces, indicative checks including buckling χ and a scope note) and four inline diagrams (axial $N$, shear $T$, moment $M$, displacement) with min/max labels, axis positions (I / mid / J) and hover tooltips for sampled values. A selected node shows reactions, displacements and connected member-end forces.
 * Members use a pair of **Material** and **Section** selectors and display their editable load model (magnitude, angle, distribution).
 * Selected nodes list their **Connected members** with editable angle inputs (changing an angle moves/rotates the member around the node); rigid-group angles are display-only.
-* Selected elements show properties (coordinates, support type, load magnitude/angle, delete/split actions) without technical IDs. Rigid groups are managed here: add/remove individual member ends, break groups, connect all, or create a rigid group from the non-rigid members when at least 2 exist.
+* Selected elements show properties (coordinates, support type, load magnitude/angle, delete/split actions) without technical IDs. Rigid groups are managed here: add/remove individual member ends, break groups, connect all, or create a rigid group from the non-rigid members when at least 2 exist. A selected member shows whether each end (I and J) is rigid or hinged, with a button to remove that end from its rigid group (a group left with fewer than 2 members is removed entirely).
 
 ## Supports, rigid groups and node removal
 
@@ -50,7 +50,7 @@ Visible on **every ribbon tab** whenever a node or member is selected, hidden wh
 ## Right-click context menu
 
 * **Empty space:** draw member from here, add pin/roller/fixed support here, add nodal load here, add node here.
-* **Node:** set/remove support, add nodal load, move node, draw member from here, delete node.
+* **Node:** set/remove support, add nodal load, move node, draw member from here (the member starts at the node and the next click finishes it), delete node.
 * **Support:** change kind, remove support, move support, delete node.
 * **Member:** add uniform load, split here, delete member.
 * **Load:** edit load, delete load.

@@ -20,6 +20,7 @@ import {
   moveNode,
   nextId,
   removeFromRigidGroup,
+  removeMemberFromRigidGroups,
   removeMember,
   removeNode,
   removePairFromRigidGroup,
@@ -231,6 +232,39 @@ describe("rigid groups", () => {
     expect(groups.some((g) => g.length === 2 && g.includes("m1") && g.includes("m2"))).toBe(false);
     expect(groups.find((g) => g.includes("m2"))?.includes("m1")).toBe(false);
     expect(groups.find((g) => g.includes("m3"))).toEqual(["m3"]);
+  });
+
+  test("removeMemberFromRigidGroups drops a group left with fewer than 2 members", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 3, 0);
+    addNode(p, "n3", 3, 3);
+    addNode(p, "n4", 3, -3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addMember(p, "m3", "n2", "n4");
+    setRigidGroups(p, "n2", [["m1", "m2"], ["m3"]]);
+    // m1 leaves {m1, m2}: the remaining {m2} is too small, so the group is removed.
+    removeMemberFromRigidGroups(p, "n2", "m1");
+    for (const group of resolvedGroups(p, "n2")) expect(group.length).toBeLessThanOrEqual(1);
+  });
+
+  test("removeMemberFromRigidGroups keeps a rigid group that still has 2+ members", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 3, 0);
+    addNode(p, "n3", 3, 3);
+    addNode(p, "n4", 3, -3);
+    addNode(p, "n5", 3, 6);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    addMember(p, "m3", "n2", "n4");
+    addMember(p, "m4", "n2", "n5");
+    setRigidGroups(p, "n2", [["m1", "m2", "m3"], ["m4"]]);
+    removeMemberFromRigidGroups(p, "n2", "m1");
+    const groups = resolvedGroups(p, "n2");
+    expect(groups).toContainEqual(["m2", "m3"]);
+    expect(groups.find((g) => g.includes("m1"))).toEqual(["m1"]);
   });
 });
 

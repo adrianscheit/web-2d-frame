@@ -871,7 +871,8 @@ export class Editor {
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
-      if (this.readOnly) return;
+      // Delete works on every ribbon tab; the host confirms before clearing
+      // results and switches to Draw / Edit when the model was read-only.
       if (this.selectedNodeId || this.selectedMemberId) {
         event.preventDefault();
         this.deleteSelection();
@@ -904,8 +905,25 @@ export class Editor {
     this.requestRender();
   }
 
+  /** Start drawing a member from an existing point (context-menu "Draw member from here"). */
+  startMemberFrom(point: editing.Point): void {
+    this.setTool("member");
+    this.drawStart = { x: point.x, y: point.y };
+    this.memberPendingClick = true;
+    this.liveDraw = {
+      from: this.drawStart,
+      to: this.drawStart,
+      length: 0,
+      angleDeg: 0,
+      nearestDistance: 0,
+    };
+    this.host.onStatus(
+      "Member: click the end point to finish. Esc cancels and returns to Select.",
+    );
+    this.requestRender();
+  }
+
   deleteSelection(): void {
-    if (this.readOnly) return;
     const nodeId = this.selectedNodeId;
     const memberId = this.selectedMemberId;
     if (!nodeId && !memberId) return;
