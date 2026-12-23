@@ -326,7 +326,7 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(ribbon).not.toContainText("Select & Pan");
   await expect(ribbon.locator('[data-tool="select"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-tool="pan"]')).toHaveCount(0);
-  await expect(ribbon).toContainText("Beam / Member");
+  await expect(ribbon).toContainText("Member");
   await expect(ribbon.locator('[data-prop="ribbon-default-material"]')).toBeVisible();
   await expect(ribbon.locator('[data-prop="ribbon-default-section"]')).toBeVisible();
   await expect(ribbon).toContainText("Support");

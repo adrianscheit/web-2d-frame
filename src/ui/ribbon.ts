@@ -173,7 +173,7 @@ export function renderRibbon(
 
     container.append(
       group(
-        "Beam / Member",
+        "Member",
         toolButton(
           "📏 Member",
           "member",

@@ -8,7 +8,7 @@ A free, educational web application (TypeScript + WebGL2 + WebWorker) for design
 
 * **Ribbon UI** (MS Word / Outlook style): File, Draw / Edit, Solver and Results tabs with a selection-aware Properties panel on every tab.
 * **WebGL2 CAD editor:** smooth pan/zoom, adaptive grid, snapping, live dimensions, right-click context menu, undo/redo.
-* **Modeling:** beams/members, pin/roller/fixed supports, nodal and member loads (uniform/triangular), automatic member splitting, rigid connection groups.
+* **Modeling:** members, pin/roller/fixed supports, nodal and member loads (uniform/triangular), automatic member splitting, rigid connection groups.
 * **Libraries:** built-in steel, concrete, timber and aluminium materials plus HEA/HEB/IPE/RHS/SHS/RECT sections, with editable and importable project overrides.
 * **Solver:** Direct Stiffness Method in a WebWorker with self-weight, configurable gravity $g$ and mechanism detection.
 * **Results:** reactions, $N$/$T$/$M$, displacement, deformed shape and indicative-check diagrams, plus inline result diagrams in the Properties panel.
