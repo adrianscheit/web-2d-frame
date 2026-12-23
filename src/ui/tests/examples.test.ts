@@ -18,6 +18,12 @@ describe("built-in examples", () => {
       expect(a.members).not.toBe(b.members);
     }
   });
+
+  test("every example defaults to centimetre display units", () => {
+    for (const example of EXAMPLES) {
+      expect(example.create().options.units.lengthUnit).toBe("cm");
+    }
+  });
 });
 
 describe("steel truss bridge example", () => {

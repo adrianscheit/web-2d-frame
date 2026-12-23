@@ -22,7 +22,7 @@ describe("schema", () => {
 
   test("fills defaults for missing options and solver settings", () => {
     const parsed = parseProject({ nodes: [], members: [] });
-    expect(parsed.options.units.lengthUnit).toBe("m");
+    expect(parsed.options.units.lengthUnit).toBe("cm");
     expect(parsed.options.solver).toEqual(DEFAULT_SOLVER_SETTINGS);
     expect(parsed.options.solver.includeSelfWeight).toBe(true);
     expect(parsed.name).toBe("Untitled");

@@ -135,13 +135,13 @@ export interface SolverSettings {
 
 export interface DisplayUnits {
   /** Display units for UI presentation only. */
-  lengthUnit: "m" | "mm" | "in";
+  lengthUnit: "m" | "cm" | "mm" | "in";
   forceUnit: "N" | "kN";
   stressUnit: "Pa" | "MPa";
 }
 
 export const DEFAULT_DISPLAY_UNITS: DisplayUnits = {
-  lengthUnit: "m",
+  lengthUnit: "cm",
   forceUnit: "kN",
   stressUnit: "MPa",
 };

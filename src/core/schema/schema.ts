@@ -126,6 +126,7 @@ function parseUnits(value: Json, path: string): DisplayUnits {
   return {
     lengthUnit: oneOf(obj.lengthUnit ?? DEFAULT_DISPLAY_UNITS.lengthUnit, `${path}.lengthUnit`, [
       "m",
+      "cm",
       "mm",
       "in",
     ]),

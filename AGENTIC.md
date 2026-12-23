@@ -12,7 +12,7 @@ This file defines working rules for AI agents (and human contributors) developin
 ## 2. Units Rule (Strict SI Under the Hood)
 
 * **JSON, domain model, and solver are strictly SI:** lengths in `m`, forces in `N`, moments in `N·m`, stresses/moduli in `Pa`, areas in `m²`, moments of inertia in `m⁴`, gravity $g$ in `m/s²`.
-* **Presentation-only conversion:** The project JSON stores user display preferences (e.g., `m`, `mm`, `in`, `kN`, `MPa`), and conversion happens **only** in the UI presentation layer. This minimizes unit-conversion bugs inside the solver.
+* **Presentation-only conversion:** The project JSON stores user display preferences (e.g., `m`, `cm`, `mm`, `in`, `kN`, `MPa`), and conversion happens **only** in the UI presentation layer. This minimizes unit-conversion bugs inside the solver.
 * **Angle convention:** All angles are degrees measured counter-clockwise from +X (world +Y is up): **0° = right, 90° = up, 180° = left, 270° = down (equivalent to -90°)**. Use the helpers in `src/core/model/angles.ts` for every conversion between angles and direction vectors/radians.
 
 ## 3. Architecture and Separation of Concerns

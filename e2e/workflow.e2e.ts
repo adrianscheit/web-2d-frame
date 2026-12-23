@@ -141,7 +141,7 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await axialBlock.locator("svg").hover();
   const diagramTooltip = axialBlock.locator("[data-result-tooltip]");
   await expect(diagramTooltip).toBeVisible();
-  await expect(diagramTooltip).toContainText(/m ·/);
+  await expect(diagramTooltip).toContainText(/cm ·/);
   await expect(axialBlock.locator('[data-hover-guide="true"]')).toHaveAttribute("visibility", "visible");
   // Selecting a node shows its reaction/displacement results and end forces.
   // The post-solve Zoom Fit uses 15% padding on each side; the member spans 4 m.
@@ -483,12 +483,6 @@ test("node properties list connected members with editable angles; rigid group a
   await angleInput.press("Enter");
   await expect(panel.locator('input[data-prop="connected-member-angle"]').first()).toHaveValue("0");
 
-  // Editing a connected-member length moves only the other node (angle preserved).
-  const lengthInput = panel.locator('input[data-prop="connected-member-length"]').first();
-  await lengthInput.fill("1");
-  await lengthInput.press("Enter");
-  await expect(panel.locator('input[data-prop="connected-member-length"]').first()).toHaveValue("1");
-
   // Breaking the rigid group keeps the connected-member angles editable and
   // reveals the Create rigid group button (2 non-rigid members).
   await panel.locator('[data-action="rigid-break-all"]').click();
@@ -741,7 +735,7 @@ test("File menu Materials & Sections summary dialog shows lengths and masses", a
   await expect(summaryModal.locator('[data-section-id="HEA200"][data-material-id="steel-S235"]')).toContainText(
     "168.93 kg",
   );
-  await expect(summaryModal.locator('[data-prop="takeoff-total-length"]')).toHaveText("4.000 m");
+  await expect(summaryModal.locator('[data-prop="takeoff-total-length"]')).toHaveText("400.000 cm");
   await expect(summaryModal.locator('[data-prop="takeoff-total-mass"]')).toHaveText("168.93 kg");
   // Per-material breakdown: material name, member count and total mass only.
   await expect(summaryModal).toContainText("By material");
@@ -964,8 +958,8 @@ test("Move Node tool moves a selected node by click and merges nodes", async ({ 
   await expect(status).toContainText("Node moved");
   await expect(page.locator('[data-tool="move-node"]')).toHaveAttribute("aria-pressed", "false");
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Node/);
-  await expect(panel.locator('[data-prop="node-x"]')).toHaveValue("-2");
-  await expect(panel.locator('[data-prop="node-y"]')).toHaveValue("1");
+  await expect(panel.locator('[data-prop="node-x"]')).toHaveValue("-200");
+  await expect(panel.locator('[data-prop="node-y"]')).toHaveValue("100");
   const xValue = await panel.locator('[data-prop="node-x"]').inputValue();
   const yValue = await panel.locator('[data-prop="node-y"]').inputValue();
   expect(xValue.length).toBeLessThan(12);

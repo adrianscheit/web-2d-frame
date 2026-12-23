@@ -17,9 +17,10 @@ import {
 describe("units (presentation layer)", () => {
   test("length conversions round-trip", () => {
     expect(toDisplayLength(1, "m")).toBeCloseTo(1, 12);
+    expect(toDisplayLength(1, "cm")).toBeCloseTo(100, 12);
     expect(toDisplayLength(1, "mm")).toBeCloseTo(1000, 9);
     expect(toDisplayLength(0.0254, "in")).toBeCloseTo(1, 12);
-    for (const unit of ["m", "mm", "in"] as const) {
+    for (const unit of ["m", "cm", "mm", "in"] as const) {
       expect(fromDisplayLength(toDisplayLength(2.5, unit), unit)).toBeCloseTo(2.5, 12);
     }
   });
@@ -44,6 +45,7 @@ describe("units (presentation layer)", () => {
   });
 
   test("formatters include units", () => {
+    expect(formatLength(1, "cm")).toBe("100.000 cm");
     expect(formatLength(1, "mm")).toBe("1000.000 mm");
     expect(formatForce(1500, "kN")).toBe("1.50 kN");
     expect(formatMoment(20000, "kN")).toBe("20.00 kN·m");

@@ -10,6 +10,7 @@ export function openProjectOptions(host: ModalHost, project: Project): Promise<b
     const lengthSelect = select<Project["options"]["units"]["lengthUnit"]>(
       [
         { value: "m", label: "m" },
+        { value: "cm", label: "cm" },
         { value: "mm", label: "mm" },
         { value: "in", label: "in" },
       ],

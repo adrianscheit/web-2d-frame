@@ -11,15 +11,18 @@ export type ForceUnit = DisplayUnits["forceUnit"];
 export type StressUnit = DisplayUnits["stressUnit"];
 
 const MM_PER_M = 1000;
+const CM_PER_M = 100;
 const M_PER_INCH = 0.0254;
 
 export function toDisplayLength(meters: number, unit: LengthUnit): number {
+  if (unit === "cm") return meters * CM_PER_M;
   if (unit === "mm") return meters * MM_PER_M;
   if (unit === "in") return meters / M_PER_INCH;
   return meters;
 }
 
 export function fromDisplayLength(value: number, unit: LengthUnit): number {
+  if (unit === "cm") return value / CM_PER_M;
   if (unit === "mm") return value / MM_PER_M;
   if (unit === "in") return value * M_PER_INCH;
   return value;
