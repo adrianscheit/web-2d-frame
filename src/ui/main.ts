@@ -729,6 +729,13 @@ const ribbonCallbacks: RibbonCallbacks = {
       );
       return;
     }
+    if (tool === "member") {
+      editor.setTool("member");
+      setStatus(
+        "Member: drag from one point to another or click the start and end points. Esc returns to Select.",
+      );
+      return;
+    }
     editor.setTool(tool);
     refreshRibbon();
   },

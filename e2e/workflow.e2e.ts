@@ -532,6 +532,7 @@ test("Member tool supports click-click drawing and Esc cancels", async ({ page }
 
   // First click sets the start point; nothing is drawn yet.
   await page.locator('[data-tool="member"]').click();
+  await expect(page.locator("#status-bar")).toContainText("Member:");
   await page.mouse.click(cx - 160, cy);
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#status-bar")).toContainText("0 nodes · 0 members");
