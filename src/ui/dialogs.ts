@@ -1,6 +1,6 @@
 /** Standard application dialogs (project options, progress). */
 import type { Project, SolverSettings } from "../core/model/types.ts";
-import { checkbox, el, field, modalActions, numberInput, select, textInput } from "./dom.ts";
+import { checkbox, el, field, modalActions, numberInput, select } from "./dom.ts";
 import { alertDialog, type ModalHost } from "./modal.ts";
 
 /** Project Options: display units (presentation only) and solver settings. */
@@ -110,30 +110,3 @@ export function openProgressDialog(host: ModalHost, title = "Solving…"): Progr
   };
 }
 
-/** Prompt for a filename when saving a solved project copy. */
-export function openSaveSolvedPrompt(host: ModalHost, defaultName: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    let result: string | null = null;
-    const input = textInput(defaultName);
-    const content = el(
-      "div",
-      { class: "modal__stack" },
-      el("p", {
-        class: "modal__text",
-        text: "Save a copy of the solved project (input + results)?",
-      }),
-      field("Filename", input),
-      modalActions(
-        () => {
-          const name = input.value.trim();
-          if (!name) return;
-          result = name.endsWith(".json") ? name : `${name}.json`;
-          handle.close();
-        },
-        () => handle.close(),
-        "💾 Save copy",
-      ),
-    );
-    const handle = host.open({ title: "💾 Save Solved Project", content, onClose: () => resolve(result) });
-  });
-}

@@ -8,12 +8,6 @@ export function sanitizeFilename(name: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 80) : "frame2d_project";
 }
 
-/** `myproject_solved_2026-01-01T12-00-00.json` */
-export function solvedFilename(baseName: string, date: Date = new Date()): string {
-  const timestamp = date.toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  return `${sanitizeFilename(baseName)}_solved_${timestamp}.json`;
-}
-
 export function projectFilename(baseName: string): string {
   return `${sanitizeFilename(baseName)}.json`;
 }

@@ -106,15 +106,9 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await page.locator('[data-tab="results"]').click();
   await page.getByRole("button", { name: /Run Solver/ }).click();
 
-  // Dismiss the "save solved copy" prompt.
-  const saveModal = page.locator(".modal");
-  await expect(saveModal).toBeVisible({ timeout: 10_000 });
-  await expect(saveModal).toContainText(/Save a copy/i);
-  await saveModal.getByRole("button", { name: "Cancel" }).click();
-  await expect(saveModal).toBeHidden();
-
-  // Results view is active and read-only.
-  await expect(page.locator("#status-bar")).toContainText("Read-only results");
+  // Results view is active and read-only; no save prompt is shown.
+  await expect(page.locator("#status-bar")).toContainText("Read-only results", { timeout: 10_000 });
+  await expect(page.locator(".modal")).toHaveCount(0);
   // Deformed shape is the default diagram; "None" and the Reactions toggle are gone.
   await expect(page.locator('[data-diagram="deformed"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator('[data-diagram="none"]')).toHaveCount(0);

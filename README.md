@@ -46,7 +46,7 @@ A free, educational web application (TypeScript + WebGL2 + WebWorker) for design
 * **WebWorker Solver & Results Lifecycle**
   * Direct Stiffness Method for 2D frames with clean, unit-tested classes, self-weight, and mechanism detection.
   * Pauses the editor behind a progress dialog while solving.
-  * Prompts to save solved projects as `*_solved_<timestamp>.json`; opening a solved file jumps straight to Results view.
+  * Shows results directly after solving (no save prompt); opening a saved file that contains results jumps straight to Results view.
   * Modifying the model **or solver settings like gravity $g$ / self-weight in Project Options** asks for confirmation before clearing results.
 
 ---

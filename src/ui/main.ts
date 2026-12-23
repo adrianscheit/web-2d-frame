@@ -12,18 +12,14 @@ import { Editor, type ContextTarget, type EditorHost } from "./editor.ts";
 import { ContextMenu, type ContextMenuItem } from "./context-menu.ts";
 import { ModalHost, alertDialog, confirmDialog } from "./modal.ts";
 import { renderRibbon, type RibbonCallbacks, type RibbonState, type RibbonTab } from "./ribbon.ts";
-import {
-  openProjectOptions,
-  openProgressDialog,
-  openSaveSolvedPrompt,
-} from "./dialogs.ts";
+import { openProjectOptions, openProgressDialog } from "./dialogs.ts";
 import { openExampleDialog, openWelcomeDialog } from "./welcome-dialog.ts";
 import type { ExampleProject } from "./examples.ts";
 import { openNodalLoadDialog, openMemberLoadDialog } from "./load-dialogs.ts";
 import { openMaterialsDialog, openSectionsDialog } from "./library-dialog.ts";
 import { openQuantitiesDialog } from "./quantities-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
-import { downloadText, pickTextFile, projectFilename, solvedFilename } from "./io.ts";
+import { downloadText, pickTextFile, projectFilename } from "./io.ts";
 import { lengthUnitLabel, forceUnitLabel, stressUnitLabel } from "./units.ts";
 
 declare global {
@@ -887,12 +883,6 @@ async function runSolver(): Promise<void> {
     refresh();
     zoomToFitAfterLayout();
     setStatus(`Solved with solver v${result.solverVersion}`);
-    const filename = await openSaveSolvedPrompt(modalHost, solvedFilename(project.name));
-    if (filename) {
-      editing.embedUsedLibrary(project);
-      downloadText(filename, serializeProject(project));
-      setStatus(`Solved project saved as ${filename}`);
-    }
   } catch (error) {
     progress.close();
     const err = error as Error & { code?: string };

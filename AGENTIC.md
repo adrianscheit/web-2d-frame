@@ -68,7 +68,7 @@ src/
 * **Adaptive grid & live dimensions:** Grid spacing scales with zoom (`0.1 m → 0.5 m → 1 m → 5 m`) with a separate `Snap` toggle. Show live length $L$, angle, and distance to the nearest node/support while drawing.
 * **Live validator:** Surface errors directly in the editor (e.g., dangling member ends, missing supports, mechanisms).
 * **Results lifecycle:**
-  * After solving, prompt the user to save a copy with a default suffix like `*_solved_<timestamp>.json` containing both input and results.
+  * After solving, show the results directly without prompting to save a copy.
   * Opening a JSON file that already contains results opens directly in **Results** view.
   * If the user modifies the model **or solver settings that affect results (e.g., gravity constant $g$)**, **ask for confirmation** before clearing the results and returning to editable mode.
 
