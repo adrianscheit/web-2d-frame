@@ -6,10 +6,6 @@
  */
 import type { Vec2 } from "./primitives.ts";
 
-export const GRID_STEPS: readonly number[] = [
-  0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000,
-];
-
 /** Minimum grid spacing in screen pixels; smaller = denser grid at every zoom. */
 const MIN_GRID_PIXELS = 10;
 
@@ -49,12 +45,18 @@ export class Camera {
     this.centerY += before.y - after.y;
   }
 
-  /** Adaptive grid spacing in metres so grid cells stay readable. */
+  /**
+   * Adaptive grid spacing in metres so grid cells stay readable.
+   * Steps follow a 1 / 2 / 5 × 10ⁿ decade sequence with no upper or lower
+   * bound, so the grid keeps refining as far as zooming allows.
+   */
   gridStep(): number {
-    for (const step of GRID_STEPS) {
-      if (step * this.scale >= MIN_GRID_PIXELS) return step;
+    const minStep = MIN_GRID_PIXELS / this.scale;
+    const decade = 10 ** Math.floor(Math.log10(minStep));
+    for (const multiplier of [1, 2, 5]) {
+      if (multiplier * decade >= minStep) return multiplier * decade;
     }
-    return GRID_STEPS[GRID_STEPS.length - 1]!;
+    return 10 * decade;
   }
 
   /** Visible world bounds (with a small margin). */

@@ -52,9 +52,9 @@ export function cleanCoordinate(value: number, decimals = COORDINATE_DECIMALS): 
 
 /**
  * Snap `value` to the nearest multiple of `step` with clean decimal output
- * (e.g. 0.30000000000000004 → 0.3 for step 0.1). GRID_STEPS below 1 all have
- * exact integer reciprocals (100, 50, 20, 10, 5, 2), so snapping as integer
- * index / factor avoids both float noise and v/step half-step mis-rounding.
+ * (e.g. 0.30000000000000004 → 0.3 for step 0.1). Grid steps below 1 follow a
+ * 1 / 2 / 5 × 10ⁿ sequence, so they have exact integer reciprocals and snapping
+ * as integer index / factor avoids both float noise and half-step mis-rounding.
  */
 export function snapToStep(value: number, step: number): number {
   if (!(step > 0) || !Number.isFinite(step)) return value;

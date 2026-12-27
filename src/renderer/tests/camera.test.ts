@@ -29,6 +29,28 @@ describe("Camera", () => {
     expect(fine).toBe(0.05);
   });
 
+  test("grid step keeps getting finer beyond 1 cm when zooming in", () => {
+    const camera = new Camera();
+    camera.scale = 4000;
+    const at1cm = camera.gridStep();
+    camera.scale = 40000;
+    const deeper = camera.gridStep();
+    camera.scale = 100000;
+    const deepest = camera.gridStep();
+    expect(at1cm).toBeLessThan(0.01);
+    expect(deeper).toBeLessThan(at1cm);
+    expect(deepest).toBeLessThan(deeper);
+    expect(deepest).toBeCloseTo(1e-4, 12);
+  });
+
+  test("grid cells always stay at least MIN_GRID_PIXELS wide", () => {
+    const camera = new Camera();
+    for (const scale of [1, 7, 40, 80, 400, 5000, 50000, 100000]) {
+      camera.scale = scale;
+      expect(camera.gridStep() * scale).toBeGreaterThanOrEqual(10 - 1e-9);
+    }
+  });
+
   test("zoomAt keeps the world point under the cursor fixed", () => {
     const camera = new Camera();
     camera.width = 800;
