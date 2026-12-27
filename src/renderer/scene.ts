@@ -145,7 +145,6 @@ export interface LiveDraw {
   to: Vec2;
   length: number;
   angleDeg: number;
-  nearestDistance: number | null;
   /** Member drawing start point was snapped to the grid (not an existing node). */
   fromGrid?: boolean;
   /** Member drawing current end point is snapped to the grid (not an existing node). */
@@ -580,7 +579,7 @@ export function buildScene(input: SceneInput): Primitive[] {
 
   // --- live drawing preview ------------------------------------------------
   if (input.liveDraw) {
-    const { from, to, length, angleDeg, nearestDistance } = input.liveDraw;
+    const { from, to, length, angleDeg } = input.liveDraw;
     if (input.liveDraw.dimensionGuides) {
       primitives.push(...buildDimensionGuides(input, input.liveDraw));
     }
@@ -594,8 +593,7 @@ export function buildScene(input: SceneInput): Primitive[] {
       primitives.push(
         text(
           labelPosition,
-          `L=${length.toFixed(3)} m  ∠${angleDeg.toFixed(1)}°` +
-            (nearestDistance !== null ? `  d=${nearestDistance.toFixed(3)} m` : ""),
+          `L=${length.toFixed(3)} m  ∠${angleDeg.toFixed(1)}°`,
           "#0f172a",
           { size: 12, bold: true },
         ),

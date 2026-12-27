@@ -365,7 +365,6 @@ describe("member drawing auto-dimensions", () => {
         to: { x: 0, y: 0 },
         length: 2,
         angleDeg: 0,
-        nearestDistance: null,
         fromGrid: false,
         toGrid: true,
         dimensionGuides: true,
@@ -413,7 +412,6 @@ describe("member drawing auto-dimensions", () => {
         to: { x: 0, y: 0 },
         length: 0,
         angleDeg: 0,
-        nearestDistance: null,
         fromGrid: true,
         dimensionGuides: true,
         preview: false,
@@ -450,7 +448,6 @@ describe("member drawing auto-dimensions", () => {
         to: { x: 0, y: 0 },
         length: 2,
         angleDeg: 0,
-        nearestDistance: null,
         fromGrid: false,
         toGrid: true,
         dimensionGuides: true,
@@ -465,7 +462,8 @@ describe("member drawing auto-dimensions", () => {
     // Member-style preview line plus L/angle text.
     expect(primitives.filter((p) => p.kind === "line" && p.color === COLORS.preview)).toHaveLength(1);
     const texts = primitives.filter((p): p is TextPrimitive => p.kind === "text");
-    expect(texts.some((t) => t.text.includes("L="))).toBe(true);
+    const lengthLabel = texts.find((t) => t.text.includes("L="));
+    expect(lengthLabel?.text).toBe("L=2.000 m  ∠0.0°");
     // Auto-dimensions to the nearest nodes around the grid destination.
     expect(
       primitives.filter((p) => p.kind === "line" && p.color === COLORS.dimension).length,
@@ -501,7 +499,6 @@ describe("member drawing auto-dimensions", () => {
         to: { x: 0, y: 0 },
         length: 0,
         angleDeg: 0,
-        nearestDistance: null,
         fromGrid: true,
         dimensionGuides: true,
         preview: false,
@@ -597,7 +594,6 @@ describe("member drawing auto-dimensions", () => {
           to: { x: 0, y: 0 },
           length: 100,
           angleDeg: 0,
-          nearestDistance: null,
           fromGrid: false,
           toGrid: true,
           dimensionGuides: true,

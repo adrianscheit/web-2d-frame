@@ -20,7 +20,6 @@ import {
   hitReaction,
   hitRigidArc,
   hitSupport,
-  nearestNodeDistance,
 } from "./hit-test.ts";
 import { lengthUnitLabel, toDisplayLength } from "./units.ts";
 import type { RenderStats } from "./status-tech.ts";
@@ -569,7 +568,6 @@ export class Editor {
         to: point,
         length: 0,
         angleDeg: 0,
-        nearestDistance: 0,
         fromGrid: !this.drawStartSnapped,
         dimensionGuides: true,
         preview: false,
@@ -622,7 +620,6 @@ export class Editor {
           to: end,
           length,
           angleDeg,
-          nearestDistance: nearestNodeDistance(project, end, source.id),
           fromGrid: false,
           toGrid: snap.node === null,
           dimensionGuides: true,
@@ -645,7 +642,6 @@ export class Editor {
         to: end,
         length,
         angleDeg,
-        nearestDistance: nearestNodeDistance(project, end),
         fromGrid: !this.drawStartSnapped,
         toGrid: snap.node === null,
         dimensionGuides: true,
@@ -667,7 +663,6 @@ export class Editor {
         to: point,
         length: 0,
         angleDeg: 0,
-        nearestDistance: null,
         fromGrid: snap.node === null,
         dimensionGuides: true,
         preview: false,
@@ -745,7 +740,6 @@ export class Editor {
           to: start,
           length: 0,
           angleDeg: 0,
-          nearestDistance: 0,
           fromGrid: !this.drawStartSnapped,
           dimensionGuides: true,
           preview: false,
