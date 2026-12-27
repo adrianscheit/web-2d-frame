@@ -5,10 +5,15 @@
  * Pure chart geometry lives in exported functions so it can be unit tested
  * without a DOM; DOM construction only happens in `renderDiagramSvg`.
  */
-import type { DiagramPoint, MemberDisplacementPoint, MemberResult } from "../core/model/results.ts";
-import { memberTransverseDisplacement } from "../core/model/deformation.ts";
+import type { DiagramPoint, MemberResult } from "../core/model/results.ts";
+import {
+  canonicalMemberDiagramPoints,
+  type MemberAxis,
+  type MemberDiagramKind,
+} from "../core/model/member-diagrams.ts";
 
-export type ResultDiagramKind = "axial" | "shear" | "moment" | "displacement";
+export type ResultDiagramKind = MemberDiagramKind;
+export type { MemberAxis };
 
 export interface DiagramChartPoint {
   x: number;
@@ -139,32 +144,27 @@ export function buildDiagramChartGeometry(
   };
 }
 
-/** Member endpoints needed to resolve the member's local transverse direction. */
-export interface MemberAxis {
-  nodeI: { x: number; y: number };
-  nodeJ: { x: number; y: number };
-}
-
 /**
  * Sampled diagram points for a result diagram kind of a member result.
  *
- * Displacement values are the signed transverse deflection (local v) along the
- * member normal when `axis` is provided, so the chart shows which side the
- * member deflects toward. Without an axis the displacement magnitude is used.
+ * When `axis` is provided the points are normalized to the canonical member
+ * orientation (left → right, or bottom → top for vertical members) so the
+ * diagrams and their signs do not depend on the direction the member was
+ * drawn. Displacement values are then the signed transverse deflection along
+ * the canonical normal; without an axis the displacement magnitude is used.
  */
 export function memberDiagramPoints(
   kind: ResultDiagramKind,
   member: MemberResult,
   axis?: MemberAxis,
 ): DiagramPoint[] {
+  if (axis) return canonicalMemberDiagramPoints(kind, member, axis);
   if (kind === "axial") return member.axial;
   if (kind === "shear") return member.shear;
   if (kind === "moment") return member.moment;
-  return (member.displacement ?? []).map((point: MemberDisplacementPoint) => ({
+  return (member.displacement ?? []).map((point) => ({
     s: point.s,
-    value: axis
-      ? memberTransverseDisplacement(axis.nodeI, axis.nodeJ, point.ux, point.uy)
-      : Math.hypot(point.ux, point.uy),
+    value: Math.hypot(point.ux, point.uy),
   }));
 }
 
@@ -391,11 +391,12 @@ export function renderDiagramSvg(
     );
   }
 
-  // Axis labels: node I, mid-span and node J positions along the member.
+  // Axis labels: canonical start, mid-span and end positions along the member.
+  // End labels stay neutral so they remain correct for either drawn direction.
   const formatS = options.formatS ?? ((s: number) => `${s.toFixed(2)} m`);
   const sMax = geometry.points[geometry.points.length - 1]!.s;
   const axisY = height - 5;
-  addText(`I · ${formatS(0)}`, geometry.plotLeft, axisY, {
+  addText(formatS(0), geometry.plotLeft, axisY, {
     "text-anchor": "start",
     "font-size": "7.5",
     fill: "#64748b",
@@ -405,7 +406,7 @@ export function renderDiagramSvg(
     "font-size": "7.5",
     fill: "#64748b",
   });
-  addText(`J · ${formatS(sMax)}`, geometry.plotRight, axisY, {
+  addText(formatS(sMax), geometry.plotRight, axisY, {
     "text-anchor": "end",
     "font-size": "7.5",
     fill: "#64748b",

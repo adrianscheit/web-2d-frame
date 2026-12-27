@@ -68,6 +68,51 @@ describe("result diagrams geometry", () => {
     expect(geometry.peakValue).toBe(0);
   });
 
+  test("normalizes diagrams to a canonical direction when the axis is reversed", () => {
+    const s = [0, 1, 2, 3, 4];
+    const forward: MemberResult = {
+      memberId: "M1",
+      length: 4,
+      axial: s.map((x) => ({ s: x, value: 100 + x })),
+      shear: s.map((x) => ({ s: x, value: 200 - 40 * x })),
+      moment: s.map((x) => ({ s: x, value: 40 * x * (4 - x) })),
+      maxAbsAxial: 104,
+      maxAbsShear: 200,
+      maxAbsMoment: 160,
+      endForces: [0, 0, 0, 0, 0, 0],
+      displacement: s.map((x) => ({ s: x, ux: 0, uy: -0.001 * x, rz: 0 })),
+    };
+    // Same physical member stored in the opposite local frame (node I and J swapped).
+    const reverseValues = (points: { s: number; value: number }[], sign: number) =>
+      points
+        .slice()
+        .reverse()
+        .map((point) => ({ s: 4 - point.s, value: sign * point.value }));
+    const reversed: MemberResult = {
+      ...forward,
+      axial: reverseValues(forward.axial, 1),
+      shear: reverseValues(forward.shear, 1),
+      // Bending moment flips sign under a local-axis reversal.
+      moment: reverseValues(forward.moment, -1),
+      displacement: forward.displacement!.slice().reverse().map((point) => ({
+        ...point,
+        s: 4 - point.s,
+      })),
+    };
+    const forwardAxis = { nodeI: { x: 0, y: 0 }, nodeJ: { x: 4, y: 0 } };
+    const reversedAxis = { nodeI: { x: 4, y: 0 }, nodeJ: { x: 0, y: 0 } };
+
+    for (const kind of ["axial", "shear", "moment", "displacement"] as const) {
+      const a = memberDiagramPoints(kind, forward, forwardAxis);
+      const b = memberDiagramPoints(kind, reversed, reversedAxis);
+      expect(b).toHaveLength(a.length);
+      for (let i = 0; i < a.length; i++) {
+        expect(b[i]!.s).toBeCloseTo(a[i]!.s, 12);
+        expect(b[i]!.value).toBeCloseTo(a[i]!.value, 12);
+      }
+    }
+  });
+
   test("derives displacement diagram values from signed transverse deflection", () => {
     const member: MemberResult = {
       memberId: "M1",

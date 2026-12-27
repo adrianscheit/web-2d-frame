@@ -78,6 +78,8 @@ $$
 
 Diagrams are sampled at 21 points; `maxAbs*` values feed the indicative checks.
 
+**Presentation orientation:** solver results are stored in each member's local frame (node I → node J), so local signs flip when a member is drawn in the opposite direction. For display (canvas and Properties panel), diagrams are normalized to a canonical axis — left → right (increasing $X$), or bottom → top (increasing $Y$) for vertical members — with $s$ remapped and the bending moment sign flipped for reversed members. Axial force (tension positive) and shear are therefore invariant, and sagging moment stays positive regardless of the drawn direction.
+
 Elastic curve (exact interior integration):
 
 $$

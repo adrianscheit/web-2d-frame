@@ -319,7 +319,7 @@ function renderMemberResultsSection(
     el("h3", { class: "props-section-title", text: "Diagrams" }),
     el("p", {
       class: "props-note",
-      text: "Sampled from node I to node J; hover a diagram for exact values.",
+      text: "Diagrams are normalized to a consistent orientation (left → right, vertical bottom → top); hover a diagram for exact values.",
     }),
   );
   const diagrams: {

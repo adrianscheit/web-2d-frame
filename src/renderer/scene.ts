@@ -7,7 +7,12 @@ import { distributionFactor } from "../core/model/types.ts";
 import type { DiagramPoint, MemberResult, SolverResult } from "../core/model/results.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { memberLoadValues, rigidGroupsEffective } from "../core/model/editing.ts";
-import { memberTransverseDisplacement, sampleMemberDeformation } from "../core/model/deformation.ts";
+import { sampleMemberDeformation } from "../core/model/deformation.ts";
+import {
+  canonicalMemberAxis,
+  canonicalMemberDiagramPoints,
+  type MemberDiagramKind,
+} from "../core/model/member-diagrams.ts";
 import { computeIndicativeChecks, type MemberCheck } from "../core/checks/indicative.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
@@ -616,15 +621,18 @@ function diagramPointsFor(
   nodeI: Vec2,
   nodeJ: Vec2,
 ): DiagramPoint[] {
-  if (mode === "displacement") {
-    // Signed transverse deflection (local v) so the diagram is drawn on the
-    // side the member actually deflects toward, matching the deformed shape.
-    return (member.displacement ?? []).map((point) => ({
-      s: point.s,
-      value: memberTransverseDisplacement(nodeI, nodeJ, point.ux, point.uy),
-    }));
+  if (
+    mode !== "axial" &&
+    mode !== "shear" &&
+    mode !== "moment" &&
+    mode !== "displacement"
+  ) {
+    return [];
   }
-  return mode === "axial" ? member.axial : mode === "shear" ? member.shear : member.moment;
+  const kind: MemberDiagramKind = mode;
+  // Normalize to a canonical orientation so diagrams and signs are independent
+  // of the direction in which the member was drawn.
+  return canonicalMemberDiagramPoints(kind, member, { nodeI, nodeJ });
 }
 
 function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: number }>): Primitive[] {
@@ -672,8 +680,13 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
     if (!a || !b || !mr) continue;
     const points = diagramPointsFor(diagramMode, mr, a, b);
     if (points.length === 0) continue;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
+    // Plot along the canonical axis (left → right, vertical bottom → top) so
+    // geometry, sign and side match the physical frame forces.
+    const axis = canonicalMemberAxis({ nodeI: a, nodeJ: b });
+    const start = axis.nodeI;
+    const end = axis.nodeJ;
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
     const L = Math.hypot(dx, dy);
     if (L === 0) continue;
     const nx = -dy / L;
@@ -683,8 +696,8 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
     let peak = points[0]!;
     for (const pt of points) {
       const t = pt.s / L;
-      const bx = a.x + dx * t;
-      const by = a.y + dy * t;
+      const bx = start.x + dx * t;
+      const by = start.y + dy * t;
       base.push({ x: bx, y: by });
       offset.push({ x: bx + nx * pt.value * scale, y: by + ny * pt.value * scale });
       if (Math.abs(pt.value) > Math.abs(peak.value)) peak = pt;
@@ -694,8 +707,8 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
     primitives.push({ kind: "polyline", points: base, color, width: 1 });
 
     const t = peak.s / L;
-    const lx = a.x + dx * t + nx * peak.value * scale;
-    const ly = a.y + dy * t + ny * peak.value * scale;
+    const lx = start.x + dx * t + nx * peak.value * scale;
+    const ly = start.y + dy * t + ny * peak.value * scale;
     // Place the peak label just outside the diagram, on the side it extends to.
     const outward = peak.value < 0 ? -1 : 1;
     primitives.push(
