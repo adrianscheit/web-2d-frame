@@ -282,8 +282,11 @@ function renderMemberResultsSection(
       formatValue: (v) => formatLength(v, lengthUnit, 4),
     },
   ];
+  const nodeI = ctx.project.nodes.find((n) => n.id === member.nodeI);
+  const nodeJ = ctx.project.nodes.find((n) => n.id === member.nodeJ);
+  const axis = nodeI && nodeJ ? { nodeI, nodeJ } : undefined;
   for (const diagram of diagrams) {
-    const points = memberDiagramPoints(diagram.kind, memberResult);
+    const points = memberDiagramPoints(diagram.kind, memberResult, axis);
     const wrapper = el("div", {
       class: "result-diagram",
       attrs: { "data-result-diagram-block": diagram.kind },

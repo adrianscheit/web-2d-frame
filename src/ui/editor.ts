@@ -74,6 +74,9 @@ export class Editor {
     /** Select-mode pan: a stationary click clears the current selection. */
     clearSelectionIfClick: boolean;
   } | null = null;
+  /** Active touch pointers on the canvas, used for two-finger pinch zoom. */
+  private readonly activeTouches = new Map<number, { x: number; y: number }>();
+  private pinchState: { distance: number; centerX: number; centerY: number } | null = null;
   private drawStart: editing.Point | null = null;
   /** True when the member start point snapped to an existing node (not the grid). */
   private drawStartSnapped = false;
@@ -95,11 +98,16 @@ export class Editor {
     canvas.addEventListener("pointerdown", this.onPointerDown);
     canvas.addEventListener("pointermove", this.onPointerMove);
     canvas.addEventListener("pointerup", this.onPointerUp);
+    canvas.addEventListener("pointercancel", this.onPointerCancel);
     canvas.addEventListener("pointerleave", this.onPointerLeave);
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
     canvas.addEventListener("contextmenu", this.onContextMenu);
     document.addEventListener("keydown", this.onKeyDown);
     document.addEventListener("keyup", this.onKeyUp);
+    // The editor owns pinch zoom: never let the browser zoom the app (menus etc.).
+    document.addEventListener("touchmove", this.onDocumentTouchMove, { passive: false });
+    document.addEventListener("gesturestart", this.onGesture);
+    document.addEventListener("gesturechange", this.onGesture);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -309,10 +317,77 @@ export class Editor {
       canSelectResult: false,
       clearSelectionIfClick,
     };
-    this.canvas.setPointerCapture(event.pointerId);
+    this.capturePointer(event.pointerId);
+  }
+
+  private capturePointer(pointerId: number): void {
+    try {
+      this.canvas.setPointerCapture(pointerId);
+    } catch {
+      // Synthetic or already released pointers cannot be captured.
+    }
+  }
+
+  /** Recompute the two-finger pinch baseline from the active touches. */
+  private beginPinch(): void {
+    const points = [...this.activeTouches.values()];
+    const a = points[0];
+    const b = points[1];
+    if (!a || !b) {
+      this.pinchState = null;
+      return;
+    }
+    this.pinchState = {
+      distance: Math.hypot(b.x - a.x, b.y - a.y),
+      centerX: (a.x + b.x) / 2,
+      centerY: (a.y + b.y) / 2,
+    };
+  }
+
+  /** Abort any in-progress drag or draw when a two-finger pinch takes over. */
+  private cancelDragForPinch(): void {
+    this.panState = null;
+    this.drawStart = null;
+    this.drawStartSnapped = false;
+    this.memberPendingClick = false;
+    this.liveDraw = null;
+    this.hoveredNodeId = null;
+    this.hoveredMemberId = null;
+    this.requestRender();
+  }
+
+  /** Zoom and pan the camera for the current two-finger pinch positions. */
+  private updatePinch(): void {
+    const points = [...this.activeTouches.values()];
+    const a = points[0];
+    const b = points[1];
+    if (!a || !b) return;
+    const distance = Math.hypot(b.x - a.x, b.y - a.y);
+    const centerX = (a.x + b.x) / 2;
+    const centerY = (a.y + b.y) / 2;
+    const prev = this.pinchState;
+    this.pinchState = { distance, centerX, centerY };
+    if (!prev || prev.distance <= 0 || distance <= 0) return;
+    const rect = this.canvas.getBoundingClientRect();
+    this.camera.zoomAt(
+      { x: centerX - rect.left, y: centerY - rect.top },
+      distance / prev.distance,
+    );
+    this.camera.pan(centerX - prev.centerX, centerY - prev.centerY);
+    this.requestRender();
   }
 
   private onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === "touch") {
+      this.activeTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.activeTouches.size >= 2) {
+        // Two-finger pinch zoom takes over from any single-finger gesture.
+        event.preventDefault();
+        this.cancelDragForPinch();
+        this.beginPinch();
+        return;
+      }
+    }
     const world = this.worldPoint(event);
     if (event.button === 1 || this.tool === "pan" || this.spaceDown) {
       this.panState = {
@@ -324,7 +399,7 @@ export class Editor {
         canSelectResult: this.tool === "pan" && event.button === 0 && !this.spaceDown,
         clearSelectionIfClick: false,
       };
-      this.canvas.setPointerCapture(event.pointerId);
+      this.capturePointer(event.pointerId);
       event.preventDefault();
       return;
     }
@@ -499,13 +574,21 @@ export class Editor {
         preview: false,
         dimensionText: false,
       };
-      this.canvas.setPointerCapture(event.pointerId);
+      this.capturePointer(event.pointerId);
       return;
     }
   };
 
 
   private onPointerMove = (event: PointerEvent) => {
+    if (event.pointerType === "touch" && this.activeTouches.has(event.pointerId)) {
+      this.activeTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (this.activeTouches.size >= 2) {
+      event.preventDefault();
+      this.updatePinch();
+      return;
+    }
     if (this.panState) {
       const dx = event.clientX - this.panState.x;
       const dy = event.clientY - this.panState.y;
@@ -606,6 +689,32 @@ export class Editor {
   };
 
   private onPointerUp = (event: PointerEvent) => {
+    if (event.pointerType === "touch") {
+      this.activeTouches.delete(event.pointerId);
+      if (this.activeTouches.size >= 2) {
+        this.beginPinch();
+        return;
+      }
+      if (this.pinchState) {
+        this.pinchState = null;
+        if (this.activeTouches.size === 1) {
+          // Keep panning with the remaining finger; never treat the release as a click.
+          const [remaining] = [...this.activeTouches.values()];
+          if (remaining) {
+            this.panState = {
+              x: remaining.x,
+              y: remaining.y,
+              startX: remaining.x,
+              startY: remaining.y,
+              moved: true,
+              canSelectResult: false,
+              clearSelectionIfClick: false,
+            };
+          }
+        }
+        return;
+      }
+    }
     if (this.panState) {
       const pan = this.panState;
       this.panState = null;
@@ -660,12 +769,42 @@ export class Editor {
   }
 
 
-  private onPointerLeave = () => {
+  private onPointerLeave = (event: PointerEvent) => {
+    if (event.pointerType === "touch") {
+      this.activeTouches.delete(event.pointerId);
+      if (this.activeTouches.size >= 2) this.beginPinch();
+      else this.pinchState = null;
+    }
     if (!this.drawStart && this.tool === "member") {
       this.liveDraw = null;
       this.requestRender();
     }
     this.setHover(null, null);
+  };
+
+  private onPointerCancel = (event: PointerEvent) => {
+    if (event.pointerType === "touch") {
+      this.activeTouches.delete(event.pointerId);
+      if (this.activeTouches.size >= 2) this.beginPinch();
+      else this.pinchState = null;
+    }
+    this.panState = null;
+    this.drawStart = null;
+    this.drawStartSnapped = false;
+    this.memberPendingClick = false;
+    this.liveDraw = null;
+    this.requestRender();
+  };
+
+  private onDocumentTouchMove = (event: TouchEvent) => {
+    // Prevent browser pinch-zoom of the app itself; single-finger scrolling in
+    // menus/dialogs stays available.
+    if (event.touches.length > 1) event.preventDefault();
+  };
+
+  private onGesture = (event: Event) => {
+    // iOS Safari gesture events would otherwise zoom the whole app.
+    event.preventDefault();
   };
 
   private onWheel = (event: WheelEvent) => {
@@ -780,6 +919,9 @@ export class Editor {
     this.resizeObserver.disconnect();
     document.removeEventListener("keydown", this.onKeyDown);
     document.removeEventListener("keyup", this.onKeyUp);
+    document.removeEventListener("touchmove", this.onDocumentTouchMove);
+    document.removeEventListener("gesturestart", this.onGesture);
+    document.removeEventListener("gesturechange", this.onGesture);
     if (this.raf) cancelAnimationFrame(this.raf);
   }
 }

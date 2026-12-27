@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { Camera } from "../camera.ts";
 import {
+  DIMENSION_LABEL_FONT_SIZE,
   MEMBER_LABEL_OFFSET_PX,
   buildScene,
   dimensionGuidesForPoint,
+  dimensionLabelLayout,
   memberCheckLabelLines,
   memberLabelLayout,
   wrapLabelLine,
@@ -240,6 +242,10 @@ describe("Displacement diagram rendering", () => {
     const peak = texts.find((t) => t.text.includes("mm") || t.text.endsWith("m"));
     expect(peak).toBeDefined();
     expect(peak!.text).toContain("m");
+    // Downward sag plots below the member (left normal points up → negative v).
+    const diagramLine = diagramLines.find((p) => p.width === 1.5)!;
+    expect(diagramLine.points[10]!.y).toBeLessThan(-0.1);
+    expect(peak!.text.startsWith("-")).toBe(true);
   });
 });
 
@@ -439,6 +445,100 @@ describe("member drawing auto-dimensions", () => {
     expect(
       snapped.filter((p): p is TextPrimitive => p.kind === "text" && p.text.includes("L=")),
     ).toHaveLength(1);
+  });
+
+  test("all four auto-dimension labels are parallel to their lines and never overlap", () => {
+    const project = gridNodesProject();
+    const camera = testCamera();
+    const input: SceneInput = {
+      project,
+      camera,
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: {
+        from: { x: 0, y: 0 },
+        to: { x: 0, y: 0 },
+        length: 0,
+        angleDeg: 0,
+        nearestDistance: null,
+        fromGrid: true,
+        dimensionGuides: true,
+        preview: false,
+        dimensionText: false,
+      },
+      results: null,
+      diagramMode: "deformed",
+      deformationScale: 1,
+      showLabels: false,
+      showLoads: false,
+    };
+    const texts = buildScene(input).filter((p): p is TextPrimitive => p.kind === "text");
+    expect(texts).toHaveLength(4);
+    // Horizontal dimension labels are unrotated, vertical ones are rotated ±90°.
+    const horizontal = texts.filter((t) => Math.abs(t.rotation ?? 0) < 1e-9);
+    const vertical = texts.filter(
+      (t) => Math.abs(Math.abs(t.rotation ?? 0) - Math.PI / 2) < 1e-9,
+    );
+    expect(horizontal).toHaveLength(2);
+    expect(vertical).toHaveLength(2);
+
+    // Approximate bounding boxes in screen space must not overlap.
+    const boxes = texts.map((t) => {
+      const screen = camera.worldToScreen(t.position);
+      const textWidth = t.text.length * 6.2;
+      const textHeight = DIMENSION_LABEL_FONT_SIZE;
+      const rotated = Math.abs(t.rotation ?? 0) > Math.PI / 4;
+      const halfW = (rotated ? textHeight : textWidth) / 2;
+      const halfH = (rotated ? textWidth : textHeight) / 2;
+      return {
+        text: t.text,
+        minX: screen.x - halfW,
+        maxX: screen.x + halfW,
+        minY: screen.y - halfH,
+        maxY: screen.y + halfH,
+      };
+    });
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        const overlapX = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+        const overlapY = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+        expect(overlapX <= 0 || overlapY <= 0).toBe(true);
+      }
+    }
+  });
+
+  test("dimensionLabelLayout keeps labels rotated parallel to their dimension line", () => {
+    const camera = testCamera();
+    const point = { x: 0, y: 0 };
+    const right = dimensionLabelLayout(point, { x: 2, y: 0 }, "2.000 m", camera);
+    const left = dimensionLabelLayout(point, { x: -2, y: 0 }, "2.000 m", camera);
+    const above = dimensionLabelLayout(point, { x: 0, y: 2 }, "2.000 m", camera);
+    const below = dimensionLabelLayout(point, { x: 0, y: -2 }, "2.000 m", camera);
+    expect(right.rotation).toBe(0);
+    expect(left.rotation).toBe(0);
+    expect(above.rotation).toBeCloseTo(-Math.PI / 2, 12);
+    expect(below.rotation).toBeCloseTo(-Math.PI / 2, 12);
+    // Each label sits in its own quadrant around the snapped point.
+    const p = camera.worldToScreen(point);
+    const r = camera.worldToScreen(right.position);
+    const l = camera.worldToScreen(left.position);
+    const a = camera.worldToScreen(above.position);
+    const b = camera.worldToScreen(below.position);
+    expect(r.x).toBeGreaterThan(p.x);
+    expect(r.y).toBeLessThan(p.y);
+    expect(l.x).toBeLessThan(p.x);
+    expect(l.y).toBeGreaterThan(p.y);
+    expect(a.x).toBeLessThan(p.x);
+    expect(a.y).toBeLessThan(p.y);
+    expect(b.x).toBeGreaterThan(p.x);
+    expect(b.y).toBeGreaterThan(p.y);
   });
 
   test("auto-dimension and length labels stay close to the snapped point at any zoom", () => {

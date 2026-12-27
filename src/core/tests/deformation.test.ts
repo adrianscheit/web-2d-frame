@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   maxInterpolatedDisplacement,
+  memberTransverseDisplacement,
   sampleMemberDeformation,
 } from "../model/deformation.ts";
 import { analyzeProject } from "../../solver/analyze.ts";
@@ -89,5 +90,23 @@ describe("deformed shape interpolation", () => {
 
     expect(scaled[10]!.y).toBeCloseTo(unit[10]!.y * 50, 9);
     expect(scaled[10]!.uy).toBeCloseTo(unit[10]!.uy, 12);
+  });
+
+  test("signed transverse displacement follows the member normal", () => {
+    const i = { x: 0, y: 0 };
+    const j = { x: 4, y: 0 };
+    // Left normal of a horizontal I→J member points up (+Y).
+    expect(memberTransverseDisplacement(i, j, 0, -0.01)).toBeCloseTo(-0.01, 12);
+    expect(memberTransverseDisplacement(i, j, 0, 0.01)).toBeCloseTo(0.01, 12);
+    // Pure axial displacement does not contribute to the transverse component.
+    expect(memberTransverseDisplacement(i, j, 0.02, 0)).toBeCloseTo(0, 12);
+    // Inclined 3-4-5 member: normal = (-4/5, 3/5).
+    const inclinedJ = { x: 3, y: 4 };
+    expect(memberTransverseDisplacement(i, inclinedJ, -0.8 * 0.01, 0.6 * 0.01)).toBeCloseTo(
+      0.01,
+      12,
+    );
+    // Coincident nodes give zero instead of NaN.
+    expect(memberTransverseDisplacement(i, i, 0.01, 0.01)).toBe(0);
   });
 });

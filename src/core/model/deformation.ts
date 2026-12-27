@@ -94,6 +94,29 @@ function resolveStoredDisplacement(
 }
 
 /**
+ * Signed transverse component (local v) of a global displacement `(ux, uy)`
+ * for a member from node I to node J. The member's local y axis in world
+ * coordinates is its left normal `n = (−dy/L, dx/L)`, so the result is the
+ * component along `n`.
+ *
+ * Displacement diagrams plot this ordinate along the member normal so the
+ * diagram appears on the side the member actually deflects toward, matching
+ * the deformed shape.
+ */
+export function memberTransverseDisplacement(
+  nodeI: { x: number; y: number },
+  nodeJ: { x: number; y: number },
+  ux: number,
+  uy: number,
+): number {
+  const dx = nodeJ.x - nodeI.x;
+  const dy = nodeJ.y - nodeI.y;
+  const L = Math.hypot(dx, dy);
+  if (!(L > 0)) return 0;
+  return (-dy / L) * ux + (dx / L) * uy;
+}
+
+/**
  * Sample the deformed shape of a member in global coordinates.
  * Returns `null` if the member references missing or coincident nodes.
  */

@@ -20,6 +20,7 @@ body,
   height: 100%;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
+  overscroll-behavior: none;
 }
 
 #app {
@@ -186,6 +187,8 @@ body,
   flex: 1;
   min-height: 0;
   background: var(--canvas-bg);
+  /* The editor handles pan/zoom itself (including two-finger pinch zoom). */
+  touch-action: none;
 }
 
 #viewport,

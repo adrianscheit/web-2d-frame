@@ -7,7 +7,7 @@ import { distributionFactor } from "../core/model/types.ts";
 import type { DiagramPoint, MemberResult, SolverResult } from "../core/model/results.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { memberLoadValues, rigidGroupsEffective } from "../core/model/editing.ts";
-import { sampleMemberDeformation } from "../core/model/deformation.ts";
+import { memberTransverseDisplacement, sampleMemberDeformation } from "../core/model/deformation.ts";
 import { computeIndicativeChecks, type MemberCheck } from "../core/checks/indicative.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
@@ -202,6 +202,82 @@ export function dimensionGuidesForPoint(
   return guides;
 }
 
+/** Font size used for auto-dimension labels (CSS pixels). */
+export const DIMENSION_LABEL_FONT_SIZE = 10;
+/** Approximate character width at `DIMENSION_LABEL_FONT_SIZE` (CSS pixels). */
+const DIMENSION_LABEL_CHAR_WIDTH = 6.2;
+/** Screen-space gap between a dimension label and the snapped point/line. */
+const DIMENSION_LABEL_GAP_PX = 4;
+
+export interface DimensionLabelLayout {
+  /** World-space label center (anchored next to the snapped point). */
+  position: Vec2;
+  /** Screen-space rotation parallel to the dimension line (never upside-down). */
+  rotation: number;
+}
+
+/**
+ * Layout for an auto-dimension label: rotated parallel to its dimension line
+ * and placed in its own quadrant around the snapped point (right → top-right,
+ * left → bottom-left, above → top-left, below → bottom-right). This keeps all
+ * four labels near the cursor without overlapping each other at any zoom level.
+ */
+export function dimensionLabelLayout(
+  point: Vec2,
+  projected: Vec2,
+  label: string,
+  camera: Camera,
+): DimensionLabelLayout {
+  const p = camera.worldToScreen(point);
+  const q = camera.worldToScreen(projected);
+  const width = label.length * DIMENSION_LABEL_CHAR_WIDTH;
+  const height = DIMENSION_LABEL_FONT_SIZE;
+  const gap = DIMENSION_LABEL_GAP_PX;
+  const dx = q.x - p.x;
+  const dy = q.y - p.y;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    // Horizontal dimension line: text reads horizontally.
+    if (dx >= 0) {
+      // Right → top-right quadrant.
+      return {
+        position: camera.screenToWorld({
+          x: p.x + gap + width / 2,
+          y: p.y - gap - height / 2,
+        }),
+        rotation: 0,
+      };
+    }
+    // Left → bottom-left quadrant.
+    return {
+      position: camera.screenToWorld({
+        x: p.x - gap - width / 2,
+        y: p.y + gap + height / 2,
+      }),
+      rotation: 0,
+    };
+  }
+  // Vertical dimension line: text reads bottom-to-top (rotated −90°).
+  const rotation = -Math.PI / 2;
+  if (dy <= 0) {
+    // Above → top-left quadrant (rotated text extends along Y, height along X).
+    return {
+      position: camera.screenToWorld({
+        x: p.x - gap - height / 2,
+        y: p.y - gap - width / 2,
+      }),
+      rotation,
+    };
+  }
+  // Below → bottom-right quadrant.
+  return {
+    position: camera.screenToWorld({
+      x: p.x + gap + height / 2,
+      y: p.y + gap + width / 2,
+    }),
+    rotation,
+  };
+}
+
 /**
  * Screen-space label anchor placed right next to `anchor` (the snapped point)
  * and slightly off the line toward `other`, so the label stays beside the
@@ -248,12 +324,14 @@ function buildDimensionGuides(input: SceneInput, liveDraw: LiveDraw): Primitive[
         primitives.push({ kind: "line", a: guide.node, b: guide.projected, color, width: 1 });
       }
       // Anchor the label next to the snapped point (not mid-line) so it stays
-      // visible next to the cursor even when zoomed in.
-      const labelPosition = nearPointLabelPosition(guide.point, guide.projected, camera);
+      // visible next to the cursor even when zoomed in, rotated parallel to
+      // its dimension line and placed so all four guides stay separate.
+      const layout = dimensionLabelLayout(guide.point, guide.projected, guide.label, camera);
       primitives.push(
-        text(labelPosition, guide.label, "#475569", {
-          size: 10,
+        text(layout.position, guide.label, "#475569", {
+          size: DIMENSION_LABEL_FONT_SIZE,
           align: "center",
+          rotation: layout.rotation,
         }),
       );
     }
@@ -521,11 +599,18 @@ function formatDiagramValue(mode: DiagramMode, value: number, units: DisplayUnit
   return `${(value / 1000).toFixed(2)} ${unit}`;
 }
 
-function diagramPointsFor(mode: DiagramMode, member: MemberResult): DiagramPoint[] {
+function diagramPointsFor(
+  mode: DiagramMode,
+  member: MemberResult,
+  nodeI: Vec2,
+  nodeJ: Vec2,
+): DiagramPoint[] {
   if (mode === "displacement") {
+    // Signed transverse deflection (local v) so the diagram is drawn on the
+    // side the member actually deflects toward, matching the deformed shape.
     return (member.displacement ?? []).map((point) => ({
       s: point.s,
-      value: Math.hypot(point.ux, point.uy),
+      value: memberTransverseDisplacement(nodeI, nodeJ, point.ux, point.uy),
     }));
   }
   return mode === "axial" ? member.axial : mode === "shear" ? member.shear : member.moment;
@@ -555,9 +640,11 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
   let maxValue = 0;
   let maxLength = 0;
   for (const member of project.members) {
+    const a = nodeById.get(member.nodeI);
+    const b = nodeById.get(member.nodeJ);
     const mr = resultById.get(member.id);
-    if (!mr) continue;
-    const points = diagramPointsFor(diagramMode, mr);
+    if (!a || !b || !mr) continue;
+    const points = diagramPointsFor(diagramMode, mr, a, b);
     if (points.length === 0) continue;
     for (const point of points) maxValue = Math.max(maxValue, Math.abs(point.value));
     maxLength = Math.max(maxLength, mr.length);
@@ -572,7 +659,7 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
     const b = nodeById.get(member.nodeJ);
     const mr = resultById.get(member.id);
     if (!a || !b || !mr) continue;
-    const points = diagramPointsFor(diagramMode, mr);
+    const points = diagramPointsFor(diagramMode, mr, a, b);
     if (points.length === 0) continue;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
@@ -598,9 +685,14 @@ function buildDiagrams(input: SceneInput, nodeById: Map<string, { x: number; y: 
     const t = peak.s / L;
     const lx = a.x + dx * t + nx * peak.value * scale;
     const ly = a.y + dy * t + ny * peak.value * scale;
+    // Place the peak label just outside the diagram, on the side it extends to.
+    const outward = peak.value < 0 ? -1 : 1;
     primitives.push(
       text(
-        { x: lx, y: ly + px(camera, 10) },
+        {
+          x: lx + nx * outward * px(camera, 10),
+          y: ly + ny * outward * px(camera, 10),
+        },
         formatDiagramValue(diagramMode, peak.value, project.options.units),
         "#0f172a",
         { size: 10, bold: true },

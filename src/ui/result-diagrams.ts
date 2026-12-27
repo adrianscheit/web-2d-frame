@@ -6,6 +6,7 @@
  * without a DOM; DOM construction only happens in `renderDiagramSvg`.
  */
 import type { DiagramPoint, MemberDisplacementPoint, MemberResult } from "../core/model/results.ts";
+import { memberTransverseDisplacement } from "../core/model/deformation.ts";
 
 export type ResultDiagramKind = "axial" | "shear" | "moment" | "displacement";
 
@@ -138,17 +139,32 @@ export function buildDiagramChartGeometry(
   };
 }
 
-/** Sampled diagram points for a result diagram kind of a member result. */
+/** Member endpoints needed to resolve the member's local transverse direction. */
+export interface MemberAxis {
+  nodeI: { x: number; y: number };
+  nodeJ: { x: number; y: number };
+}
+
+/**
+ * Sampled diagram points for a result diagram kind of a member result.
+ *
+ * Displacement values are the signed transverse deflection (local v) along the
+ * member normal when `axis` is provided, so the chart shows which side the
+ * member deflects toward. Without an axis the displacement magnitude is used.
+ */
 export function memberDiagramPoints(
   kind: ResultDiagramKind,
   member: MemberResult,
+  axis?: MemberAxis,
 ): DiagramPoint[] {
   if (kind === "axial") return member.axial;
   if (kind === "shear") return member.shear;
   if (kind === "moment") return member.moment;
   return (member.displacement ?? []).map((point: MemberDisplacementPoint) => ({
     s: point.s,
-    value: Math.hypot(point.ux, point.uy),
+    value: axis
+      ? memberTransverseDisplacement(axis.nodeI, axis.nodeJ, point.ux, point.uy)
+      : Math.hypot(point.ux, point.uy),
   }));
 }
 

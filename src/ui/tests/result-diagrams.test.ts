@@ -68,7 +68,7 @@ describe("result diagrams geometry", () => {
     expect(geometry.peakValue).toBe(0);
   });
 
-  test("derives displacement diagram values from nodal displacement magnitude", () => {
+  test("derives displacement diagram values from signed transverse deflection", () => {
     const member: MemberResult = {
       memberId: "M1",
       length: 2,
@@ -81,12 +81,16 @@ describe("result diagrams geometry", () => {
       endForces: [0, 0, 0, 0, 0, 0],
       displacement: [
         { s: 0, ux: 0, uy: 0, rz: 0 },
-        { s: 1, ux: 0.003, uy: 0.004, rz: 0.001 },
+        { s: 1, ux: 0.003, uy: -0.004, rz: 0.001 },
       ],
     };
-    const points = memberDiagramPoints("displacement", member);
+    const axis = { nodeI: { x: 0, y: 0 }, nodeJ: { x: 2, y: 0 } };
+    const points = memberDiagramPoints("displacement", member, axis);
     expect(points).toHaveLength(2);
-    expect(points[1]!.value).toBeCloseTo(0.005);
+    // Horizontal member: downward deflection is negative transverse displacement.
+    expect(points[1]!.value).toBeCloseTo(-0.004);
+    // Without an axis the displacement magnitude is used as a fallback.
+    expect(memberDiagramPoints("displacement", member)[1]!.value).toBeCloseTo(0.005);
     expect(memberDiagramPoints("moment", member)).toEqual([]);
   });
 });
