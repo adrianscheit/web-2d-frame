@@ -41,6 +41,8 @@ export interface EditorHost {
   onToolChanged(tool: Tool): void;
   onStatus(text: string): void;
   getFamilyId(): string;
+  /** Whether newly drawn members should be rigidly connected at both ends. */
+  getMemberRigidBothEnds(): boolean;
 }
 
 const BACKGROUND: readonly [number, number, number, number] = [0.973, 0.98, 0.988, 1];
@@ -760,9 +762,11 @@ export class Editor {
 
   private addMemberBetweenPoints(start: editing.Point, end: editing.Point): void {
     const familyId = this.host.getFamilyId();
+    if (!familyId) return;
+    const rigidBothEnds = this.host.getMemberRigidBothEnds();
     const tolerance = this.tolerance(12);
     this.host.mutate((p) => {
-      editing.addMemberBetween(p, start, end, familyId, tolerance);
+      editing.addMemberBetween(p, start, end, familyId, tolerance, rigidBothEnds);
     });
   }
 

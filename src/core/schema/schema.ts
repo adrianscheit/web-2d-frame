@@ -6,7 +6,7 @@
  */
 import {
   DEFAULT_DISPLAY_UNITS,
-  DEFAULT_PROJECT_OPTIONS,
+  DEFAULT_PROJECT_DEFAULTS,
   DEFAULT_SOLVER_SETTINGS,
   type DisplayUnits,
   type Family,
@@ -17,6 +17,7 @@ import {
   type NodalLoad,
   type Node,
   type Project,
+  type ProjectDefaults,
   type ProjectOptions,
   type SectionShape,
   type SectionType,
@@ -27,7 +28,6 @@ import type { SolverResult } from "../model/results.ts";
 import {
   DEFAULT_FAMILY_COLOR,
   FAMILY_COLOR_HEXES,
-  createDefaultFamily,
   normalizeFamilyName,
 } from "../model/families.ts";
 
@@ -149,18 +149,33 @@ function parseUnits(value: Json, path: string): DisplayUnits {
   };
 }
 
+function parseDefaults(value: Json, path: string): ProjectDefaults {
+  if (value === undefined || value === null) return { ...DEFAULT_PROJECT_DEFAULTS };
+  const obj = record(value, path);
+  const defaultFamilyId =
+    obj.defaultFamilyId === undefined || obj.defaultFamilyId === null
+      ? null
+      : nonEmptyString(obj.defaultFamilyId, `${path}.defaultFamilyId`);
+  const memberRigidBothEnds =
+    obj.memberRigidBothEnds === undefined
+      ? DEFAULT_PROJECT_DEFAULTS.memberRigidBothEnds
+      : Boolean(obj.memberRigidBothEnds);
+  return { defaultFamilyId, memberRigidBothEnds };
+}
+
 function parseOptions(value: Json, path: string): ProjectOptions {
   if (value === undefined || value === null) {
     return {
-      ...DEFAULT_PROJECT_OPTIONS,
       units: { ...DEFAULT_DISPLAY_UNITS },
       solver: { ...DEFAULT_SOLVER_SETTINGS },
+      defaults: { ...DEFAULT_PROJECT_DEFAULTS },
     };
   }
   const obj = record(value, path);
   return {
     units: parseUnits(obj.units, `${path}.units`),
     solver: parseSolverSettings(obj.solver, `${path}.solver`),
+    defaults: parseDefaults(obj.defaults, `${path}.defaults`),
   };
 }
 
@@ -392,10 +407,11 @@ export function createEmptyProject(name = "Untitled"): Project {
     options: {
       units: { ...DEFAULT_DISPLAY_UNITS },
       solver: { ...DEFAULT_SOLVER_SETTINGS },
+      defaults: { ...DEFAULT_PROJECT_DEFAULTS },
     },
     nodes: [],
     members: [],
-    families: [createDefaultFamily()],
+    families: [],
     materials: [],
     sectionTypes: [],
   };

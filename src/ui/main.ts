@@ -15,7 +15,6 @@ import { openExampleDialog, openWelcomeDialog } from "./welcome-dialog.ts";
 import type { ExampleProject } from "./examples.ts";
 import { openMaterialsDialog, openSectionsDialog } from "./library-dialog.ts";
 import { openFamiliesDialog } from "./families-dialog.ts";
-import { createDefaultFamily, DEFAULT_FAMILY_ID } from "../core/model/families.ts";
 import { openQuantitiesDialog } from "./quantities-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
 import { downloadText, pickTextFile, projectFilename } from "./io.ts";
@@ -57,7 +56,6 @@ const history = new History<Project>((state) => structuredClone(state));
 let project: Project = createEmptyProject("Frame2D project");
 let activeTab: RibbonTab = "file";
 let dirty = false;
-let defaultFamilyId = DEFAULT_FAMILY_ID;
 let statusMessage = "";
 let solverVersion: string | null = null;
 
@@ -198,22 +196,31 @@ function updateTechStatus(): void {
     "Live technical readout: hardware acceleration (WebGL2), FPS while rendering, last frame time, canvas size / pixel ratio, zoom.";
 }
 
-/** Ensure the project has at least one family and the default is still valid. */
-function ensureDefaultFamily(): void {
+/**
+ * Keep the saved default family valid for the current project families.
+ * New projects start with no families at all; a default is only chosen once one exists.
+ */
+function syncDefaultFamily(): void {
+  const defaults = project.options.defaults;
   if (project.families.length === 0) {
-    project.families.push(createDefaultFamily());
+    defaults.defaultFamilyId = null;
+    return;
   }
-  if (!project.families.some((family) => family.id === defaultFamilyId)) {
-    defaultFamilyId = project.families[0]!.id;
+  if (
+    !defaults.defaultFamilyId ||
+    !project.families.some((family) => family.id === defaults.defaultFamilyId)
+  ) {
+    defaults.defaultFamilyId = project.families[0]!.id;
   }
 }
 
 function refreshRibbon(): void {
-  ensureDefaultFamily();
+  syncDefaultFamily();
   const state: RibbonState = {
     activeTab,
     tool: editor.tool,
-    defaultFamilyId,
+    defaultFamilyId: project.options.defaults.defaultFamilyId ?? "",
+    memberRigidBothEnds: project.options.defaults.memberRigidBothEnds,
     diagramMode: editor.diagramMode,
     deformationScale: editor.deformationScale,
     project,
@@ -243,6 +250,10 @@ function refreshProperties(): void {
 }
 
 function refresh(): void {
+  // A Member function without any family can never draw anything: deactivate it.
+  if (project.families.length === 0 && editor.tool === "member") {
+    editor.setTool("select");
+  }
   editor.requestRender();
   updateStatusBar();
   refreshRibbon();
@@ -372,7 +383,8 @@ const editorHost: EditorHost = {
     refreshRibbon();
   },
   onStatus: (text) => setStatus(text),
-  getFamilyId: () => defaultFamilyId,
+  getFamilyId: () => project.options.defaults.defaultFamilyId ?? "",
+  getMemberRigidBothEnds: () => project.options.defaults.memberRigidBothEnds,
 };
 
 const propertiesContext: PropertiesContext = {
@@ -451,8 +463,13 @@ const propertiesContext: PropertiesContext = {
   onRemoveFromRigidGroup: (nodeId, groupIndex, memberId) => {
     void mutateProject((p) => editing.removeFromRigidGroup(p, nodeId, groupIndex, memberId));
   },
-  onRemoveMemberFromRigidGroups: (nodeId, memberId) => {
-    void mutateProject((p) => editing.removeMemberFromRigidGroups(p, nodeId, memberId));
+  onRemoveMemberRigidConnections: (memberId) => {
+    void mutateProject((p) => {
+      const member = p.members.find((m) => m.id === memberId);
+      if (!member) return;
+      editing.removeMemberFromRigidGroups(p, member.nodeI, memberId);
+      editing.removeMemberFromRigidGroups(p, member.nodeJ, memberId);
+    });
   },
   onCreateRigidGroup: (nodeId, memberIds) => {
     void mutateProject((p) => editing.createRigidGroupFromMembers(p, nodeId, memberIds));
@@ -480,7 +497,6 @@ async function newProject(): Promise<void> {
     if (!ok) return;
   }
   project = createEmptyProject("Frame2D project");
-  defaultFamilyId = project.families[0]?.id ?? DEFAULT_FAMILY_ID;
   history.clear();
   dirty = false;
   document.title = "Frame2D — 2D Frame Editor";
@@ -497,8 +513,7 @@ async function newProject(): Promise<void> {
  */
 function applyLoadedProject(loaded: Project, message: string): void {
   project = loaded;
-  ensureDefaultFamily();
-  defaultFamilyId = project.families[0]?.id ?? DEFAULT_FAMILY_ID;
+  syncDefaultFamily();
   history.clear();
   dirty = false;
   document.title = `Frame2D — ${project.name}`;
@@ -546,6 +561,7 @@ async function showWelcome(): Promise<void> {
 }
 
 function saveProject(): void {
+  syncDefaultFamily();
   editing.embedUsedLibrary(project);
   downloadText(projectFilename(project.name), serializeProject(project));
   dirty = false;
@@ -621,7 +637,7 @@ async function familiesManager(): Promise<void> {
     delete project.results;
     if (activeTab === "results") setActiveTab("draw");
   }
-  ensureDefaultFamily();
+  syncDefaultFamily();
   history.push(before);
   markDirty();
   refresh();
@@ -679,7 +695,7 @@ async function importLibrary(): Promise<void> {
     setStatus(`Library already matches ${file.name}`);
     return;
   }
-  ensureDefaultFamily();
+  syncDefaultFamily();
   history.push(before);
   markDirty();
   refresh();
@@ -736,6 +752,68 @@ async function runSolver(): Promise<void> {
   }
 }
 
+/**
+ * Open the Families Manager automatically when the Member tool is selected but
+ * the project has no families yet. The newly defined family becomes the default
+ * (preselected) family. Returns true when a family is available afterwards.
+ */
+async function ensureFamilyForMemberTool(): Promise<boolean> {
+  if (project.families.length > 0) {
+    syncDefaultFamily();
+    return true;
+  }
+  const before = structuredClone(project);
+  const beforeFamilyIds = new Set(project.families.map((family) => family.id));
+  const changed = await openFamiliesDialog(modalHost, project);
+  if (project.families.length === 0) {
+    if (changed) {
+      project = before;
+      refresh();
+    }
+    setStatus("Member tool needs a family — define one in the Families Manager to draw members.");
+    return false;
+  }
+  if (changed) {
+    if (project.results) {
+      const ok = await confirmDialog(
+        modalHost,
+        "Clear results?",
+        "Changing families can affect the model results. Continue?",
+        "Apply & clear",
+        "Cancel",
+      );
+      if (!ok) {
+        project = before;
+        refresh();
+        return false;
+      }
+      delete project.results;
+      if (activeTab === "results") setActiveTab("draw");
+    }
+    const added = project.families.find((family) => !beforeFamilyIds.has(family.id));
+    if (added) project.options.defaults.defaultFamilyId = added.id;
+    history.push(before);
+    markDirty();
+  }
+  syncDefaultFamily();
+  refresh();
+  return true;
+}
+
+async function activateMemberToolWithFamilyDialog(): Promise<void> {
+  // Stay on Select while the family dialog is open; deactivate Member if no family is created.
+  if (editor.tool !== "select") editor.setTool("select");
+  const ok = await ensureFamilyForMemberTool();
+  if (!ok) {
+    refreshRibbon();
+    return;
+  }
+  editor.setTool("member");
+  setStatus(
+    "Member: drag from one point to another or click the start and end points. Esc returns to Select.",
+  );
+}
+
 const ribbonCallbacks: RibbonCallbacks = {
   onTabChange: setActiveTab,
   onNew: () => void newProject(),
@@ -769,6 +847,11 @@ const ribbonCallbacks: RibbonCallbacks = {
       return;
     }
     if (tool === "member") {
+      if (project.families.length === 0) {
+        void activateMemberToolWithFamilyDialog();
+        return;
+      }
+      syncDefaultFamily();
       editor.setTool("member");
       setStatus(
         "Member: drag from one point to another or click the start and end points. Esc returns to Select.",
@@ -784,9 +867,21 @@ const ribbonCallbacks: RibbonCallbacks = {
   onImportLibrary: () => void importLibrary(),
   onQuantities: () => openQuantitiesDialog(modalHost, project),
   onDefaultFamilyChange: (id) => {
-    defaultFamilyId = id;
+    if (!id || id === project.options.defaults.defaultFamilyId) return;
+    const before = structuredClone(project);
+    project.options.defaults.defaultFamilyId = id;
+    history.push(before);
+    markDirty();
     refreshRibbon();
     refreshProperties();
+  },
+  onMemberRigidBothEndsChange: (rigid) => {
+    if (project.options.defaults.memberRigidBothEnds === rigid) return;
+    const before = structuredClone(project);
+    project.options.defaults.memberRigidBothEnds = rigid;
+    history.push(before);
+    markDirty();
+    refreshRibbon();
   },
   onUndo: () => undo(),
   onRedo: () => redo(),

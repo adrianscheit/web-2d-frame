@@ -3,7 +3,7 @@ import type { Project } from "../core/model/types.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
 import { familyLabel } from "../core/model/families.ts";
-import { button, el, select } from "./dom.ts";
+import { button, checkbox, el, select } from "./dom.ts";
 import type { DiagramMode } from "../renderer/scene.ts";
 import type { Tool } from "./editor.ts";
 
@@ -13,6 +13,7 @@ export interface RibbonState {
   activeTab: RibbonTab;
   tool: Tool;
   defaultFamilyId: string;
+  memberRigidBothEnds: boolean;
   diagramMode: DiagramMode;
   deformationScale: number;
   project: Project;
@@ -36,6 +37,7 @@ export interface RibbonCallbacks {
   onImportLibrary(): void;
   onQuantities(): void;
   onDefaultFamilyChange(familyId: string): void;
+  onMemberRigidBothEndsChange(rigid: boolean): void;
   onUndo(): void;
   onRedo(): void;
   onRunSolver(): void;
@@ -143,21 +145,38 @@ export function renderRibbon(
     const sectionNames = new Map(
       mergeSectionTypes(state.project.sectionTypes).map((s) => [s.id, s.name] as const),
     );
+    const hasFamilies = state.project.families.length > 0;
     const familySelect = select(
-      state.project.families.map((family) => ({
-        value: family.id,
-        label: familyLabel(
-          family,
-          materialNames.get(family.materialId) ?? family.materialId,
-          sectionNames.get(family.sectionTypeId) ?? family.sectionTypeId,
-        ),
-      })),
+      hasFamilies
+        ? state.project.families.map((family) => ({
+            value: family.id,
+            label: familyLabel(
+              family,
+              materialNames.get(family.materialId) ?? family.materialId,
+              sectionNames.get(family.sectionTypeId) ?? family.sectionTypeId,
+            ),
+          }))
+        : [{ value: "", label: "No families yet — create one" }],
       state.defaultFamilyId,
       (value) => callbacks.onDefaultFamilyChange(value),
       {
         "data-prop": "ribbon-default-family",
-        title: "Family used for newly drawn members.",
+        title: hasFamilies
+          ? "Family used for newly drawn members (saved in Project Options defaults)."
+          : "No families yet — select Member or open Families Manager to define one.",
       },
+    );
+    familySelect.disabled = !hasFamilies;
+    const rigidBothEnds = checkbox(
+      "Rigid on both ends",
+      state.memberRigidBothEnds,
+      { "data-prop": "ribbon-member-rigid-both-ends" },
+    );
+    rigidBothEnds.label.title =
+      "New members are rigidly connected at both ends (uncheck to hinge new member ends). Saved in Project Options defaults.";
+    rigidBothEnds.label.classList.add("ribbon-checkbox");
+    rigidBothEnds.input.addEventListener("change", () =>
+      callbacks.onMemberRigidBothEndsChange(rigidBothEnds.input.checked),
     );
     container.append(
       group(
@@ -175,6 +194,7 @@ export function renderRibbon(
           el("span", { text: "Family" }),
           familySelect,
         ),
+        rigidBothEnds.label,
         button("🗂️ Families Manager", callbacks.onFamilies, {
           class: "btn btn--ribbon",
           title: "Add, edit or delete member families (material + section + colour).",

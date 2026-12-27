@@ -133,6 +133,37 @@ describe("member splitting", () => {
     expect(p.nodes).toHaveLength(4);
   });
 
+  test("addMemberBetween rigidBothEnds=false hinges the new member at shared nodes", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addNode(p, "n3", 4, 3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    const familyId = ensureFamily(p, "steel-S235", "HEA200");
+
+    // New member from n2 to a new point: its end at n2 must be hinged (own group).
+    const member = addMemberBetween(p, { x: 4, y: 0 }, { x: 0, y: 3 }, familyId, 0.05, false);
+    expect(member).not.toBeNull();
+    const groups = resolvedGroups(p, "n2");
+    expect(groups).toContainEqual(["m1", "m2"]);
+    expect(groups).toContainEqual([member!.id]);
+  });
+
+  test("addMemberBetween rigidBothEnds=true connects the new member to the existing group", () => {
+    const p = makeProject();
+    addNode(p, "n1", 0, 0);
+    addNode(p, "n2", 4, 0);
+    addNode(p, "n3", 4, 3);
+    addMember(p, "m1", "n1", "n2");
+    addMember(p, "m2", "n2", "n3");
+    const familyId = ensureFamily(p, "steel-S235", "HEA200");
+
+    const member = addMemberBetween(p, { x: 4, y: 0 }, { x: 0, y: 3 }, familyId, 0.05, true);
+    expect(member).not.toBeNull();
+    expect(resolvedGroups(p, "n2")).toEqual([["m1", "m2", member!.id]]);
+  });
+
   test("findMemberNear finds the closest segment", () => {
     const p = simplySupportedBeam(4);
     const hit = findMemberNear(p, { x: 2, y: 0.02 }, 0.1);

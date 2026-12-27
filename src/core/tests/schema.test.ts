@@ -25,7 +25,43 @@ describe("schema", () => {
     expect(parsed.options.units.lengthUnit).toBe("cm");
     expect(parsed.options.solver).toEqual(DEFAULT_SOLVER_SETTINGS);
     expect(parsed.options.solver.includeSelfWeight).toBe(true);
+    expect(parsed.options.defaults).toEqual({
+      defaultFamilyId: null,
+      memberRigidBothEnds: true,
+    });
     expect(parsed.name).toBe("Untitled");
+  });
+
+  test("new empty projects start without any families", () => {
+    const project = createEmptyProject("Fresh");
+    expect(project.families).toEqual([]);
+    expect(project.options.defaults.defaultFamilyId).toBeNull();
+    expect(project.options.defaults.memberRigidBothEnds).toBe(true);
+  });
+
+  test("round-trips saved project defaults", () => {
+    const project = createEmptyProject("Defaults");
+    project.families.push({
+      id: "family-7",
+      materialId: "steel-S235",
+      sectionTypeId: "HEA200",
+      color: "#1d4ed8",
+    });
+    project.options.defaults = {
+      defaultFamilyId: "family-7",
+      memberRigidBothEnds: false,
+    };
+    const parsed = parseProjectJson(serializeProject(project));
+    expect(parsed.options.defaults).toEqual({
+      defaultFamilyId: "family-7",
+      memberRigidBothEnds: false,
+    });
+  });
+
+  test("rejects an empty default family id", () => {
+    expect(() =>
+      parseProject({ options: { defaults: { defaultFamilyId: "  " } } }),
+    ).toThrow(ProjectValidationError);
   });
 
   test("migrateProject treats a missing schemaVersion as version 1", () => {

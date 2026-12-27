@@ -169,14 +169,29 @@ export interface SolverSettings {
 
 export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81, includeSelfWeight: true };
 
+/** Project-level editor defaults saved in project JSON (`options.defaults`). */
+export interface ProjectDefaults {
+  /** Family preselected for newly drawn members (null when no families exist). */
+  defaultFamilyId: string | null;
+  /** New members are rigidly connected at both ends (false = hinged at both ends). */
+  memberRigidBothEnds: boolean;
+}
+
+export const DEFAULT_PROJECT_DEFAULTS: ProjectDefaults = {
+  defaultFamilyId: null,
+  memberRigidBothEnds: true,
+};
+
 export interface ProjectOptions {
   units: DisplayUnits;
   solver: SolverSettings;
+  defaults: ProjectDefaults;
 }
 
 export const DEFAULT_PROJECT_OPTIONS: ProjectOptions = {
   units: { ...DEFAULT_DISPLAY_UNITS },
   solver: { ...DEFAULT_SOLVER_SETTINGS },
+  defaults: { ...DEFAULT_PROJECT_DEFAULTS },
 };
 
 export interface Project {

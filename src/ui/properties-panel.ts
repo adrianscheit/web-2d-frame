@@ -79,7 +79,7 @@ export interface PropertiesContext {
   onMemberLengthAtNode(nodeId: string, memberId: string, length: number): void;
   onAddToRigidGroup(nodeId: string, groupIndex: number, memberId: string): void;
   onRemoveFromRigidGroup(nodeId: string, groupIndex: number, memberId: string): void;
-  onRemoveMemberFromRigidGroups(nodeId: string, memberId: string): void;
+  onRemoveMemberRigidConnections(memberId: string): void;
   onCreateRigidGroup(nodeId: string, memberIds: string[]): void;
   onBreakRigidGroups(nodeId: string): void;
   onConnectAllRigid(nodeId: string): void;
@@ -392,46 +392,50 @@ function renderMemberRigidSection(
   ctx: PropertiesContext,
   member: Member,
 ): void {
-  const ends: { label: string; nodeId: string; suffix: string }[] = [
-    { label: "End I", nodeId: member.nodeI, suffix: "i" },
-    { label: "End J", nodeId: member.nodeJ, suffix: "j" },
-  ];
-  const rows = ends.map((end) => {
-    const status = memberEndRigidity(ctx.project, end.nodeId, member.id);
-    const row = el(
-      "div",
-      { class: "rigid-props-row" },
-      el("span", { class: "props-label", text: end.label }),
-      el("span", {
-        class: "props-value",
-        text: status.rigid ? `Rigid (group of ${status.groupSize})` : "Hinged (independent)",
-        attrs: { "data-prop": `member-end-${end.suffix}-rigid` },
-      }),
-    );
-    if (status.rigid) {
-      row.append(
-        button(
-          "🔓 Remove from rigid group",
-          () => ctx.onRemoveMemberFromRigidGroups(end.nodeId, member.id),
-          {
-            class: "btn btn--small",
-            title:
-              "Release this member end from its rigid group. A group left with fewer than 2 members is removed entirely.",
-            attrs: { "data-action": `member-rigid-remove-${end.suffix}` },
-          },
-        ),
-      );
-    }
-    return row;
-  });
+  const rigidCount =
+    (memberEndRigidity(ctx.project, member.nodeI, member.id).rigid ? 1 : 0) +
+    (memberEndRigidity(ctx.project, member.nodeJ, member.id).rigid ? 1 : 0);
+  const [statusKey, statusText] =
+    rigidCount === 2
+      ? (["both", "Rigid on both ends"] as const)
+      : rigidCount === 1
+        ? (["one", "Rigid on one end"] as const)
+        : (["none", "Not rigid (hinged at both ends)"] as const);
   container.append(
     el("h3", { class: "props-section-title", text: "Rigid connections" }),
     el("p", {
       class: "props-note",
-      text: "Each end is rigidly connected to the other members at its node, or hinged (rotates independently).",
+      text: "A member end is rigidly connected to other members at its node, or hinged (rotates independently).",
     }),
-    ...rows,
+    el(
+      "div",
+      { class: "rigid-props-row" },
+      el("span", { class: "props-label", text: "Rigidity" }),
+      el("span", {
+        class: "props-value",
+        text: statusText,
+        attrs: { "data-prop": "member-rigid-status", "data-rigid-status": statusKey },
+      }),
+    ),
   );
+  if (rigidCount > 0) {
+    container.append(
+      el(
+        "div",
+        { class: "props-actions" },
+        button(
+          "🔓 Remove rigid connections",
+          () => ctx.onRemoveMemberRigidConnections(member.id),
+          {
+            class: "btn btn--small",
+            title:
+              "Release both member ends from their rigid groups (the member becomes hinged at both ends).",
+            attrs: { "data-action": "member-rigid-remove" },
+          },
+        ),
+      ),
+    );
+  }
 }
 
 function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, member: Member): void {

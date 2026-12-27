@@ -9,6 +9,21 @@ async function dismissWelcome(page: Page): Promise<void> {
   await expect(welcome).toBeHidden();
 }
 
+/**
+ * Activate the Member tool. New projects start without families, so the
+ * Families Manager opens automatically; define a family there and confirm.
+ */
+async function selectMemberTool(page: Page): Promise<void> {
+  await page.locator('[data-tool="member"]').click();
+  const modal = page.locator(".modal");
+  if (await modal.isVisible().catch(() => false)) {
+    await modal.locator('[data-action="add-family"]').click();
+    await modal.getByRole("button", { name: "Done" }).click();
+    await expect(modal).toBeHidden();
+  }
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
+}
+
 test("welcome dialog: New selects Draw/Edit", async ({ page }) => {
   await page.goto("/");
   const welcome = page.locator(".modal");
@@ -80,7 +95,7 @@ test("draw → support → load → solve → results workflow", async ({ page }
   const cy = box.y + box.height / 2;
   const halfSpan = 160; // 2 m at the default 80 px/m scale
 
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await page.mouse.move(cx - halfSpan, cy);
   await page.mouse.down();
   await page.mouse.move(cx + halfSpan, cy, { steps: 6 });
@@ -268,7 +283,7 @@ test("right-click cancels, Draw/Edit selection and undo/redo", async ({ page }) 
   const panel = page.locator("#properties-panel");
 
   // Draw a member.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 5 });
@@ -320,7 +335,7 @@ test("right-click cancels, Draw/Edit selection and undo/redo", async ({ page }) 
   await page.evaluate(() => new Promise(requestAnimationFrame));
 
   // With a non-default tool active, right-click cancels, deselects and returns to Select.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
   await page.mouse.click(cx + 260, cy - 140, { button: "right" });
   await expect(page.locator(".context-menu")).toHaveCount(0);
@@ -328,7 +343,7 @@ test("right-click cancels, Draw/Edit selection and undo/redo", async ({ page }) 
   await expect(panel).toBeHidden();
 
   // Leaving Draw / Edit cancels the active Member / Move Node / Delete function.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
   await page.locator('[data-tab="file"]').click();
   await page.locator('[data-tab="draw"]').click();
@@ -396,7 +411,7 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(page.locator('[data-tab="solver"]')).toHaveCount(0);
 
   // Esc cancels the active tool and returns to the implicit Select tool.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
@@ -415,7 +430,7 @@ test("member label selection, click selection, support editing and rigid group p
   const cy = box.y + box.height / 2;
 
   // Draw an L-shape: horizontal member + vertical member from the right node.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 5 });
@@ -478,7 +493,7 @@ test("node properties list connected members with editable angles; rigid group a
   const cy = box.y + box.height / 2;
 
   // L-shape sharing the right node.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 5 });
@@ -534,7 +549,7 @@ test("Member tool supports click-click drawing and Esc cancels", async ({ page }
   const panel = page.locator("#properties-panel");
 
   // First click sets the start point; nothing is drawn yet.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await expect(page.locator("#status-bar")).toContainText("Member:");
   await page.mouse.click(cx - 160, cy);
   await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
@@ -564,6 +579,13 @@ test("clicking the active function again returns to Select", async ({ page }) =>
   await dismissWelcome(page);
   await page.locator('[data-tab="draw"]').click();
 
+  // New projects have no families yet; define one so the Member tool can activate.
+  await page.locator("#ribbon-panel").locator('[data-action="families-manager"]').click();
+  const familiesModal = page.locator(".modal");
+  await familiesModal.locator('[data-action="add-family"]').click();
+  await familiesModal.getByRole("button", { name: "Done" }).click();
+  await expect(familiesModal).toBeHidden();
+
   for (const tool of ["member", "move-node", "delete"]) {
     const button = page.locator(`[data-tool="${tool}"]`);
     await button.click();
@@ -572,6 +594,84 @@ test("clicking the active function again returns to Select", async ({ page }) =>
     await expect(button).toHaveAttribute("aria-pressed", "false");
     await expect(page.locator("#status-bar")).toContainText("Select tool");
   }
+});
+
+test("new project has no families and Member opens Families Manager automatically", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="draw"]').click();
+  const ribbon = page.locator("#ribbon-panel");
+  const modal = page.locator(".modal");
+
+  // New projects have no families, so the default family selector is disabled.
+  await expect(ribbon.locator('[data-prop="ribbon-default-family"]')).toBeDisabled();
+  await expect(ribbon.locator('[data-prop="ribbon-default-family"]')).toContainText(
+    "No families yet",
+  );
+  await expect(ribbon.locator('[data-prop="ribbon-member-rigid-both-ends"]')).toBeChecked();
+
+  // Selecting Member opens the Families Manager. Closing it without a family
+  // deactivates the Member function (stays on Select).
+  await page.locator('[data-tool="member"]').click();
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("Families Manager");
+  await modal.getByRole("button", { name: "Done" }).click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#status-bar")).toContainText("Member tool needs a family");
+
+  // Defining a family preselects it as default and activates the Member tool.
+  await page.locator('[data-tool="member"]').click();
+  await expect(modal).toBeVisible();
+  await modal.locator('[data-action="add-family"]').click();
+  await modal.getByRole("button", { name: "Done" }).click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('[data-tool="member"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(ribbon.locator('[data-prop="ribbon-default-family"]')).toBeEnabled();
+  await expect(ribbon.locator('[data-prop="ribbon-default-family"]')).toHaveValue("family-1");
+});
+
+test("member defaults for new members are saved in project options", async ({ page }) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="draw"]').click();
+  await selectMemberTool(page);
+  await page.keyboard.press("Escape");
+
+  // Uncheck the rigid-both-ends checkbox and save the project.
+  const ribbon = page.locator("#ribbon-panel");
+  const rigidCheckbox = ribbon.locator('[data-prop="ribbon-member-rigid-both-ends"]');
+  await rigidCheckbox.uncheck();
+  await expect(rigidCheckbox).not.toBeChecked();
+
+  await page.locator('[data-tab="file"]').click();
+  const downloadPromise = page.waitForEvent("download");
+  await ribbon.getByRole("button", { name: /💾 Save/ }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  if (!path) throw new Error("Save download has no path");
+  const saved = JSON.parse(await readFile(path, "utf8")) as {
+    options: { defaults: { defaultFamilyId: string | null; memberRigidBothEnds: boolean } };
+  };
+  expect(saved.options.defaults).toEqual({
+    defaultFamilyId: "family-1",
+    memberRigidBothEnds: false,
+  });
+
+  // Loading the file restores the saved checkbox state and default family.
+  const chooserPromise = page.waitForEvent("filechooser");
+  await ribbon.getByRole("button", { name: /📂 Load/ }).click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles({
+    name: "defaults.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(saved)),
+  });
+  await page.locator('[data-tab="draw"]').click();
+  await expect(ribbon.locator('[data-prop="ribbon-member-rigid-both-ends"]')).not.toBeChecked();
+  await expect(ribbon.locator('[data-prop="ribbon-default-family"]')).toHaveValue("family-1");
 });
 
 test("Delete tool deletes immediately and selection works on every tab", async ({ page }) => {
@@ -585,7 +685,7 @@ test("Delete tool deletes immediately and selection works on every tab", async (
   const cy = box.y + box.height / 2;
 
   const drawMember = async () => {
-    await page.locator('[data-tool="member"]').click();
+    await selectMemberTool(page);
     await page.mouse.move(cx - 160, cy);
     await page.mouse.down();
     await page.mouse.move(cx + 160, cy, { steps: 5 });
@@ -648,7 +748,7 @@ test("properties panel, load selection and support editing", async ({ page }) =>
   await expect(panel).toBeHidden();
 
   // Draw a member and select it → panel switches to selected-member mode.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 5 });
@@ -766,7 +866,7 @@ test("member mass is shown in properties and empty-canvas drag pans in Select mo
   const cy = box.y + box.height / 2;
 
   // Draw a 4 m horizontal member (default camera scale is 80 px/m).
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 5 });
@@ -973,7 +1073,7 @@ test("Move Node tool moves a selected node by click and merges nodes", async ({ 
   const status = page.locator("#status-bar");
 
   // Draw a horizontal member between two grid points.
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 5 });
@@ -1027,7 +1127,7 @@ test("dragging on a node pans the view instead of moving the node", async ({ pag
   const panel = page.locator("#properties-panel");
   const status = page.locator("#status-bar");
 
-  await page.locator('[data-tool="member"]').click();
+  await selectMemberTool(page);
   await page.mouse.move(cx - 160, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 160, cy, { steps: 5 });

@@ -63,6 +63,7 @@ export function openProjectOptions(host: ModalHost, project: Project): Promise<b
           }
           const next: SolverSettings = { g, includeSelfWeight: selfWeight.input.checked };
           project.options = {
+            ...project.options,
             units: {
               lengthUnit: lengthSelect.value as Project["options"]["units"]["lengthUnit"],
               forceUnit: forceSelect.value as Project["options"]["units"]["forceUnit"],

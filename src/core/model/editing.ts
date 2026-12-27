@@ -225,21 +225,44 @@ export function ensureNodeAt(project: Project, point: Point, tolerance: number):
   return node;
 }
 
-function attachMemberToNodeGroups(project: Project, nodeId: string, memberId: string): void {
+function attachMemberToNodeGroups(
+  project: Project,
+  nodeId: string,
+  memberId: string,
+  rigid: boolean,
+): void {
   const node = project.nodes.find((n) => n.id === nodeId);
-  const groups = node?.rigidGroups;
-  if (groups && groups.length > 0) {
-    groups[0]!.push(memberId);
+  if (!node) return;
+  const others = incidentMembers(project, nodeId)
+    .map((m) => m.id)
+    .filter((id) => id !== memberId);
+  if (others.length === 0) return;
+  if (rigid) {
+    const groups = node.rigidGroups;
+    if (groups && groups.length > 0) groups[0]!.push(memberId);
+    // Otherwise all incident ends share the default single rigid group.
+    return;
   }
+  // Hinged end: keep the new member end in its own rotational group.
+  const groups = resolvedGroups(project, nodeId)
+    .map((group) => group.filter((id) => id !== memberId))
+    .filter((group) => group.length > 0);
+  groups.push([memberId]);
+  normalizeGroups(project, nodeId, groups);
 }
 
-/** Create a member between two points, splitting existing members as needed. */
+/**
+ * Create a member between two points, splitting existing members as needed.
+ * `rigidBothEnds` controls whether the new member ends are rigidly connected to
+ * the other members at their nodes (default) or hinged (own rotational group).
+ */
 export function addMemberBetween(
   project: Project,
   a: Point,
   b: Point,
   familyId: string,
   tolerance: number,
+  rigidBothEnds = true,
 ): Member | null {
   const nodeA = ensureNodeAt(project, a, tolerance);
   const nodeB = ensureNodeAt(project, b, tolerance);
@@ -259,8 +282,8 @@ export function addMemberBetween(
     familyId,
   };
   project.members.push(member);
-  attachMemberToNodeGroups(project, nodeA.id, member.id);
-  attachMemberToNodeGroups(project, nodeB.id, member.id);
+  attachMemberToNodeGroups(project, nodeA.id, member.id, rigidBothEnds);
+  attachMemberToNodeGroups(project, nodeB.id, member.id, rigidBothEnds);
   return member;
 }
 
