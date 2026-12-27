@@ -275,7 +275,7 @@ body,
   bottom: 1.75rem;
   width: 300px;
   padding: 0.75rem;
-  background: rgb(255 255 255 / 0.96);
+  background: rgb(255 255 255 / 0.78);
   border-right: 1px solid var(--border);
   box-shadow: 4px 0 12px rgb(15 23 42 / 0.06);
   overflow: auto;
@@ -287,7 +287,7 @@ body,
 
 .properties-panel--selected {
   border-right: 3px solid #2563eb;
-  background: rgb(239 246 255 / 0.97);
+  background: rgb(239 246 255 / 0.8);
 }
 
 .result-section {
