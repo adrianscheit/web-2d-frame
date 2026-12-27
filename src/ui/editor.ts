@@ -232,6 +232,34 @@ export class Editor {
     return this.snapResult(world, excludeNodeId).point;
   }
 
+  /**
+   * Replace the live draw preview only when it actually changed (value
+   * comparison). Returns true when the caller needs to request a render.
+   */
+  private updateLiveDraw(next: LiveDraw | null): boolean {
+    const prev = this.liveDraw;
+    if (prev === next) return false;
+    if (
+      prev &&
+      next &&
+      prev.from.x === next.from.x &&
+      prev.from.y === next.from.y &&
+      prev.to.x === next.to.x &&
+      prev.to.y === next.to.y &&
+      prev.length === next.length &&
+      prev.angleDeg === next.angleDeg &&
+      (prev.fromGrid ?? false) === (next.fromGrid ?? false) &&
+      (prev.toGrid ?? false) === (next.toGrid ?? false) &&
+      (prev.dimensionGuides ?? false) === (next.dimensionGuides ?? false) &&
+      (prev.preview ?? true) === (next.preview ?? true) &&
+      (prev.dimensionText ?? true) === (next.dimensionText ?? true)
+    ) {
+      return false;
+    }
+    this.liveDraw = next;
+    return true;
+  }
+
   /** Keep hover highlighting and the cursor in sync with the resolved pointer target. */
   private setHover(nodeId: string | null, memberId: string | null): void {
     const changed = nodeId !== this.hoveredNodeId || memberId !== this.hoveredMemberId;
@@ -599,8 +627,10 @@ export class Editor {
       }
       this.panState.x = event.clientX;
       this.panState.y = event.clientY;
-      this.camera.pan(dx, dy);
-      this.requestRender();
+      if (dx !== 0 || dy !== 0) {
+        this.camera.pan(dx, dy);
+        this.requestRender();
+      }
       return;
     }
     const world = this.worldPoint(event);
@@ -615,7 +645,7 @@ export class Editor {
         const angleDeg = directionToAngle(end.x - source.x, end.y - source.y);
         // Move Node shows the same length preview as Member drawing, plus
         // auto-dimensions when the destination is on the grid (not a node).
-        this.liveDraw = {
+        const liveChanged = this.updateLiveDraw({
           from: { x: source.x, y: source.y },
           to: end,
           length,
@@ -623,9 +653,9 @@ export class Editor {
           fromGrid: false,
           toGrid: snap.node === null,
           dimensionGuides: true,
-        };
+        });
         this.setHover(snap.node?.id ?? null, null);
-        this.requestRender();
+        if (liveChanged) this.requestRender();
         return;
       }
       this.moveSourceId = null;
@@ -637,7 +667,7 @@ export class Editor {
       const end = snap.point;
       const length = editing.distance(this.drawStart, end);
       const angleDeg = directionToAngle(end.x - this.drawStart.x, end.y - this.drawStart.y);
-      this.liveDraw = {
+      const liveChanged = this.updateLiveDraw({
         from: this.drawStart,
         to: end,
         length,
@@ -645,9 +675,9 @@ export class Editor {
         fromGrid: !this.drawStartSnapped,
         toGrid: snap.node === null,
         dimensionGuides: true,
-      };
+      });
       this.setHover(snap.node?.id ?? null, null);
-      this.requestRender();
+      if (liveChanged) this.requestRender();
       return;
     }
 
@@ -658,7 +688,7 @@ export class Editor {
       // snap point when it lies on the grid (not on an existing node).
       const snap = this.snapResult(world);
       const point = snap.point;
-      this.liveDraw = {
+      const liveChanged = this.updateLiveDraw({
         from: point,
         to: point,
         length: 0,
@@ -667,9 +697,9 @@ export class Editor {
         dimensionGuides: true,
         preview: false,
         dimensionText: false,
-      };
+      });
       this.setHover(snap.node?.id ?? null, null);
-      this.requestRender();
+      if (liveChanged) this.requestRender();
       return;
     }
     if (this.tool === "move-node") {
@@ -772,8 +802,7 @@ export class Editor {
       else this.pinchState = null;
     }
     if (!this.drawStart && this.tool === "member") {
-      this.liveDraw = null;
-      this.requestRender();
+      if (this.updateLiveDraw(null)) this.requestRender();
     }
     this.setHover(null, null);
   };
