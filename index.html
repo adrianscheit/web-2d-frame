@@ -254,8 +254,8 @@
             <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="draw" title="Draw and edit the structure and rigid groups (supports and loads in the Properties panel)">
               ✏️ Draw / Edit
             </button>
-            <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="results" title="Run the static solver and inspect deformed shape, reactions, diagrams and indicative checks">
-              ▶️📊 Solver / Results
+            <button class="ribbon__tab" role="tab" aria-selected="false" data-tab="results" title="Inspect deformed shape, reactions, diagrams and indicative checks (runs the solver automatically when there are no results yet)">
+              📊 Results
             </button>
           </nav>
           <div class="ribbon__meta" id="worker-status" aria-live="polite">Starting…</div>
@@ -267,6 +267,14 @@
         <canvas id="overlay" aria-hidden="true"></canvas>
         <div class="viewport-corner">
           <div id="grid-jump" class="viewport-corner__info" data-grid-jump aria-live="polite">Grid: —</div>
+          <button
+            id="run-solver"
+            class="viewport-corner__btn viewport-corner__btn--primary"
+            type="button"
+            title="Run the static analysis in a background worker and show the results. Hidden while results exist — discard results to change the model."
+          >
+            ▶️ Run Solver
+          </button>
           <button
             id="zoom-fit"
             class="viewport-corner__btn"

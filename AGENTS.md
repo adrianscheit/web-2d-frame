@@ -103,12 +103,12 @@ docs/FEATURES.md         # user-facing feature reference
 
 For the full interaction walkthrough see [`docs/FEATURES.md`](./docs/FEATURES.md). Rules that must not regress:
 
-* **Ribbon tabs:** File / Draw-Edit / Solver / Results. Every control has a tooltip.
+* **Ribbon tabs:** File / Draw-Edit / Results. Every control has a tooltip.
 * **Implicit Select:** click-select and drag-pan (anywhere on the canvas, middle mouse, Space+drag, two-finger touch) work on **every** tab; dragging never moves nodes (use the Move Node tool, which stays active after each move). **Esc**, right-click and leaving the Draw / Edit tab cancel any active tool and return to Select; invalid clicks in a tool are ignored.
 * **Always-on aids:** grid, labels and loads are always shown (no view toggles). Live dimensions show $L$, angle and distance to the nearest node/support.
 * **Properties panel:** visible on every ribbon tab whenever a node or member is selected, hidden otherwise; always uses the same editable Draw/Edit layout. Editing from File/Results asks before clearing results and returns to Draw/Edit.
 * **Results view:** reactions always visible; Diagrams selector offers $N$, $T$, $M$, Displacement, Deformed Shape (default) and Indicative Checks — no "None", no separate Reactions toggle. Indicative checks appear in member labels as colorized multi-line text (educational only, **not** a full Eurocode design check), with no dialog/table and no technical IDs.
-* **Results lifecycle:** show results directly after solving (no save prompt); a JSON file containing results opens directly in Results; modifying the model **or results-affecting solver settings (e.g. $g$)** asks for confirmation before clearing results.
+* **Results lifecycle:** opening the Results tab without results runs the solver automatically (empty/invalid models stay unsolved without a modal); **Run Solver lives in the editor below Zoom Fit** and is hidden while results exist; show results directly after solving (no save prompt); a JSON file containing results opens directly in Results; modifying the model **or results-affecting solver settings (e.g. $g$)** asks for confirmation before clearing results. The last results-view options (diagram mode and deformation scale) are saved in `options.defaults` and preserved between solver runs.
 * **Uniform editor:** the canvas behaves identically on every ribbon tab (selection, dragging, right-click = cancel/Esc, tools); model edits from File / Results ask before clearing results and return to Draw / Edit.
 * **Modal dialogs:** dimmed backdrop, closed via `X` or backdrop click (Welcome, Material/Section libraries, Load dialogs, Project Options, Solver Progress).
 * **Adaptive grid & validator:** grid spacing scales with zoom (`0.1 / 0.2 / 0.5 / 1 / 2 / 5 …`) with a separate **Snap** toggle; the live validator surfaces issues (dangling ends, missing supports, mechanisms) directly in the editor.

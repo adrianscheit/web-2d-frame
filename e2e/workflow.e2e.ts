@@ -125,15 +125,20 @@ test("draw → support → load → solve → results workflow", async ({ page }
   await page.mouse.click(cx + 260, cy - 140, { button: "right" });
   await expect(panel).toBeHidden();
 
-  // Solve (Solver and Results are merged into one tab).
+  // Run Solver lives in the editor (viewport corner) while there are no results.
+  await expect(page.locator("#run-solver")).toBeVisible();
+  await expect(page.locator("#ribbon-panel").getByRole("button", { name: /Run Solver/ })).toHaveCount(0);
+
+  // Opening Results without results runs the solver automatically.
   await page.locator('[data-tab="results"]').click();
-  await page.getByRole("button", { name: /Run Solver/ }).click();
 
   // Results view is active; no save prompt is shown.
   await expect(page.locator(".ribbon__tab.is-active")).toContainText("Results", {
     timeout: 10_000,
   });
   await expect(page.locator(".modal")).toHaveCount(0);
+  // Results lock the model view: Run Solver is hidden while results exist.
+  await expect(page.locator("#run-solver")).toBeHidden();
   // Deformed shape is the default diagram; "None" and the Reactions toggle are gone.
   await expect(page.locator('[data-diagram="deformed"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator('[data-diagram="none"]')).toHaveCount(0);
@@ -214,6 +219,9 @@ test("project options merge display units and solver settings", async ({ page })
   // Solver Settings were removed from the Solver/Results tab.
   await page.locator('[data-tab="results"]').click();
   await expect(page.getByRole("button", { name: /Solver Settings/ })).toHaveCount(0);
+  // The Results tab has no Run Solver button; it lives in the editor below Zoom Fit.
+  await expect(page.locator("#ribbon-panel").getByRole("button", { name: /Run Solver/ })).toHaveCount(0);
+  await expect(page.locator("#run-solver")).toBeVisible();
   // Without results, every Diagrams button (and the deformed-shape scale) is disabled.
   for (const mode of ["axial", "shear", "moment", "displacement", "checks", "deformed"]) {
     await expect(page.locator(`[data-diagram="${mode}"]`)).toBeDisabled();
@@ -269,6 +277,91 @@ test("opening a solved project jumps straight to the Results view", async ({ pag
 
   await expect(page.locator("#status-bar")).not.toContainText(/Read-only|Editable/);
   await expect(page.locator(".ribbon__tab.is-active")).toContainText("Results");
+});
+
+test("results view options persist in project defaults between solver runs", async ({ page }) => {
+  await page.goto("/");
+  await dismissWelcome(page);
+  await page.locator('[data-tab="file"]').click();
+
+  const project = {
+    schemaVersion: 1,
+    name: "View options demo",
+    nodes: [
+      { id: "N1", x: 0, y: 0, support: "pin" },
+      { id: "N2", x: 4, y: 0, support: "roller" },
+    ],
+    families: [
+      { id: "family-1", materialId: "steel-S235", sectionTypeId: "HEA200", color: "#1e293b" },
+    ],
+    members: [
+      {
+        id: "M1",
+        nodeI: "N1",
+        nodeJ: "N2",
+        familyId: "family-1",
+        load: { q: 1000, angle: -90, distribution: "uniform" },
+      },
+    ],
+    materials: [],
+    sectionTypes: [],
+  };
+  const fileChooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: /Load/ }).click();
+  const fileChooser = await fileChooserPromise;
+  await fileChooser.setFiles({
+    name: "view-defaults.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project)),
+  });
+  // A project without results opens in Draw / Edit.
+  await expect(page.locator(".ribbon__tab.is-active")).toContainText("Draw / Edit");
+
+  // Opening Results runs the solver automatically.
+  await page.locator('[data-tab="results"]').click();
+  await expect(page.locator('[data-diagram="deformed"]')).toHaveAttribute("aria-pressed", "true", {
+    timeout: 10_000,
+  });
+  await expect(page.locator("#run-solver")).toBeHidden();
+  // Choose a custom deformation scale (only editable in Deformed Shape mode),
+  // then switch to a non-default diagram.
+  const scaleInput = page.locator('[data-control="deformation-scale"]');
+  await scaleInput.fill("42");
+  await scaleInput.blur();
+  await page.locator('[data-diagram="moment"]').click();
+  await expect(page.locator('[data-diagram="moment"]')).toHaveAttribute("aria-pressed", "true");
+
+  // Changing a solver setting clears the results (with confirmation).
+  await page.locator('[data-tab="file"]').click();
+  await page.getByRole("button", { name: /Project Options/ }).click();
+  const optionsModal = page.locator(".modal");
+  await optionsModal.locator('[data-prop="solver-g"]').fill("9.8");
+  await optionsModal.getByRole("button", { name: "Apply" }).click();
+  const confirmModal = page.locator(".modal").filter({ hasText: "Clear results?" });
+  await confirmModal.getByRole("button", { name: "Apply & clear" }).click();
+  await expect(page.locator(".modal")).toHaveCount(0);
+  await expect(page.locator("#run-solver")).toBeVisible();
+
+  // Re-running the solver keeps the last results-view options.
+  await page.locator('[data-tab="results"]').click();
+  await expect(page.locator('[data-diagram="moment"]')).toHaveAttribute("aria-pressed", "true", {
+    timeout: 10_000,
+  });
+  await expect(page.locator('[data-control="deformation-scale"]')).toHaveValue("42");
+  await expect(page.locator("#run-solver")).toBeHidden();
+
+  // The view options are saved in the project's options.defaults.
+  await page.locator('[data-tab="file"]').click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.locator("#ribbon-panel").getByRole("button", { name: /💾 Save/ }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  if (!path) throw new Error("Save download has no path");
+  const saved = JSON.parse(await readFile(path, "utf8")) as {
+    options: { defaults: { diagramMode: string; deformationScale: number | null } };
+  };
+  expect(saved.options.defaults.diagramMode).toBe("moment");
+  expect(saved.options.defaults.deformationScale).toBe(42);
 });
 
 test("right-click cancels, Draw/Edit selection and undo/redo", async ({ page }) => {
@@ -653,11 +746,20 @@ test("member defaults for new members are saved in project options", async ({ pa
   const path = await download.path();
   if (!path) throw new Error("Save download has no path");
   const saved = JSON.parse(await readFile(path, "utf8")) as {
-    options: { defaults: { defaultFamilyId: string | null; memberRigidBothEnds: boolean } };
+    options: {
+      defaults: {
+        defaultFamilyId: string | null;
+        memberRigidBothEnds: boolean;
+        diagramMode: string;
+        deformationScale: number | null;
+      };
+    };
   };
   expect(saved.options.defaults).toEqual({
     defaultFamilyId: "family-1",
     memberRigidBothEnds: false,
+    diagramMode: "deformed",
+    deformationScale: null,
   });
 
   // Loading the file restores the saved checkbox state and default family.

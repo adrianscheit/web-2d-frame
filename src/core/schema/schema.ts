@@ -8,6 +8,7 @@ import {
   DEFAULT_DISPLAY_UNITS,
   DEFAULT_PROJECT_DEFAULTS,
   DEFAULT_SOLVER_SETTINGS,
+  DIAGRAM_MODES,
   type DisplayUnits,
   type Family,
   type Material,
@@ -160,7 +161,16 @@ function parseDefaults(value: Json, path: string): ProjectDefaults {
     obj.memberRigidBothEnds === undefined
       ? DEFAULT_PROJECT_DEFAULTS.memberRigidBothEnds
       : Boolean(obj.memberRigidBothEnds);
-  return { defaultFamilyId, memberRigidBothEnds };
+  const diagramMode = oneOf(
+    obj.diagramMode ?? DEFAULT_PROJECT_DEFAULTS.diagramMode,
+    `${path}.diagramMode`,
+    DIAGRAM_MODES,
+  );
+  const deformationScale =
+    obj.deformationScale === undefined || obj.deformationScale === null
+      ? DEFAULT_PROJECT_DEFAULTS.deformationScale
+      : positiveNumber(obj.deformationScale, `${path}.deformationScale`);
+  return { defaultFamilyId, memberRigidBothEnds, diagramMode, deformationScale };
 }
 
 function parseOptions(value: Json, path: string): ProjectOptions {

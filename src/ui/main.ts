@@ -49,6 +49,7 @@ const statusMain = document.getElementById("status-main") as HTMLElement;
 const statusTech = document.getElementById("status-tech") as HTMLElement;
 const propertiesPanel = document.getElementById("properties-panel") as HTMLElement;
 const modalRoot = document.getElementById("modal-root") as HTMLElement;
+const runSolverButton = document.getElementById("run-solver") as HTMLButtonElement | null;
 
 const modalHost = new ModalHost(modalRoot);
 const history = new History<Project>((state) => structuredClone(state));
@@ -58,6 +59,7 @@ let activeTab: RibbonTab = "file";
 let dirty = false;
 let statusMessage = "";
 let solverVersion: string | null = null;
+let solving = false;
 
 window.__frame2d = { webgl2: false, solverVersion: null };
 
@@ -217,6 +219,27 @@ function syncDefaultFamily(): void {
   }
 }
 
+/**
+ * Apply the saved results-view defaults (diagram mode + deformation scale) to
+ * the editor when a project is created, loaded or restored from history. A null
+ * deformation scale falls back to auto-fitting the current results (or 1).
+ */
+function syncViewStateFromDefaults(): void {
+  const defaults = project.options.defaults;
+  editor.diagramMode = defaults.diagramMode;
+  editor.deformationScale =
+    defaults.deformationScale ??
+    (project.results ? computeDeformationScale(project, project.results) : 1);
+}
+
+/** Run Solver lives in the editor and only exists while there are no results. */
+function updateRunSolverButton(): void {
+  if (!runSolverButton) return;
+  const hasResults = Boolean(project.results);
+  runSolverButton.hidden = hasResults;
+  runSolverButton.disabled = hasResults || solving;
+}
+
 function refreshRibbon(): void {
   syncDefaultFamily();
   const state: RibbonState = {
@@ -224,7 +247,7 @@ function refreshRibbon(): void {
     tool: editor.tool,
     defaultFamilyId: project.options.defaults.defaultFamilyId ?? "",
     memberRigidBothEnds: project.options.defaults.memberRigidBothEnds,
-    diagramMode: editor.diagramMode,
+    diagramMode: project.options.defaults.diagramMode,
     deformationScale: editor.deformationScale,
     project,
     hasResults: Boolean(project.results),
@@ -259,6 +282,7 @@ function refresh(): void {
   }
   editor.requestRender();
   updateStatusBar();
+  updateRunSolverButton();
   refreshRibbon();
   refreshProperties();
 }
@@ -274,6 +298,18 @@ function setActiveTab(tab: RibbonTab): void {
     const active = button.dataset.tab === tab;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-selected", String(active));
+  }
+  // Opening Results without results runs the solver automatically. Empty or
+  // invalid models are left unsolved so no error modal pops up on tab switch;
+  // the Run Solver button in the editor covers that case.
+  if (tab === "results" && !project.results && !solving) {
+    refresh();
+    if (project.members.length > 0 && validateProject(project).isValid) {
+      void runSolver();
+    } else {
+      setStatus("No results yet — run the solver from the editor");
+    }
+    return;
   }
   refresh();
 }
@@ -347,6 +383,7 @@ function undo(): void {
   }
   project = previous;
   editor.setSelection(null, null);
+  syncViewStateFromDefaults();
   if (activeTab === "results" && !project.results) setActiveTab("draw");
   markDirty();
   refresh();
@@ -361,6 +398,7 @@ function redo(): void {
   }
   project = next;
   editor.setSelection(null, null);
+  syncViewStateFromDefaults();
   if (activeTab === "results" && !project.results) setActiveTab("draw");
   markDirty();
   refresh();
@@ -507,7 +545,7 @@ async function newProject(): Promise<void> {
   dirty = false;
   document.title = "Frame2D — 2D Frame Editor";
   editor.setSelection(null, null);
-  editor.diagramMode = "deformed";
+  syncViewStateFromDefaults();
   setActiveTab("draw");
   zoomToFitAfterLayout();
   setStatus("New project created");
@@ -524,9 +562,8 @@ function applyLoadedProject(loaded: Project, message: string): void {
   dirty = false;
   document.title = `Frame2D — ${project.name}`;
   editor.setSelection(null, null);
-  editor.diagramMode = "deformed";
+  syncViewStateFromDefaults();
   if (project.results) {
-    editor.deformationScale = computeDeformationScale(project, project.results);
     setActiveTab("results");
   } else {
     setActiveTab("draw");
@@ -734,17 +771,23 @@ function computeDeformationScale(p: Project, result: SolverResult): number {
 
 
 async function runSolver(): Promise<void> {
+  if (solving) return;
   if (project.members.length === 0) {
     await alertDialog(modalHost, "Nothing to solve", "Draw at least one member first.");
     return;
   }
+  solving = true;
+  updateRunSolverButton();
   const progress = openProgressDialog(modalHost, "Solving…");
   try {
     const result = await solveInWorker(project, (value, stage) => progress.update(value, stage));
     progress.close();
+    solving = false;
     project.results = result;
-    editor.deformationScale = computeDeformationScale(project, result);
-    editor.diagramMode = "deformed";
+    // Preserve the last results-view options between solver runs: the diagram
+    // mode stays as saved and a user-chosen deformation scale is reused;
+    // otherwise auto-fit the deformed shape to the new results.
+    syncViewStateFromDefaults();
     setActiveTab("results");
     markDirty();
     refresh();
@@ -752,6 +795,8 @@ async function runSolver(): Promise<void> {
     setStatus(`Solved with solver v${result.solverVersion}`);
   } catch (error) {
     progress.close();
+    solving = false;
+    updateRunSolverButton();
     const err = error as Error & { code?: string };
     await alertDialog(modalHost, "Solver error", `${err.code ? `[${err.code}] ` : ""}${err.message}`);
     setStatus("Solver failed");
@@ -891,14 +936,25 @@ const ribbonCallbacks: RibbonCallbacks = {
   },
   onUndo: () => undo(),
   onRedo: () => redo(),
-  onRunSolver: () => void runSolver(),
   onDiagramMode: (mode) => {
+    const defaults = project.options.defaults;
+    if (defaults.diagramMode === mode) return;
+    const before = structuredClone(project);
+    defaults.diagramMode = mode;
     editor.diagramMode = mode;
+    history.push(before);
+    markDirty();
     editor.requestRender();
     refreshRibbon();
   },
   onDeformationScale: (scale) => {
+    const defaults = project.options.defaults;
+    if (defaults.deformationScale === scale) return;
+    const before = structuredClone(project);
+    defaults.deformationScale = scale;
     editor.deformationScale = scale;
+    history.push(before);
+    markDirty();
     editor.requestRender();
   },
 };
@@ -946,6 +1002,7 @@ function startApp(): void {
     }
 
     document.getElementById("zoom-fit")?.addEventListener("click", () => editor.zoomToFit());
+    runSolverButton?.addEventListener("click", () => void runSolver());
 
     document.addEventListener("keydown", (event) => {
       const target = event.target;

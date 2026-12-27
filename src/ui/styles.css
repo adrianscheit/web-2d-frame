@@ -250,6 +250,19 @@ body,
   border-color: rgb(148 163 184 / 0.45);
 }
 
+.viewport-corner__btn--primary {
+  background: rgb(37 99 235 / 0.12);
+  border-color: rgb(37 99 235 / 0.35);
+  color: #1d4ed8;
+  font-weight: 600;
+  opacity: 0.95;
+}
+
+.viewport-corner__btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;

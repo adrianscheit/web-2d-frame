@@ -28,6 +28,8 @@ describe("schema", () => {
     expect(parsed.options.defaults).toEqual({
       defaultFamilyId: null,
       memberRigidBothEnds: true,
+      diagramMode: "deformed",
+      deformationScale: null,
     });
     expect(parsed.name).toBe("Untitled");
   });
@@ -50,12 +52,25 @@ describe("schema", () => {
     project.options.defaults = {
       defaultFamilyId: "family-7",
       memberRigidBothEnds: false,
+      diagramMode: "moment",
+      deformationScale: 25,
     };
     const parsed = parseProjectJson(serializeProject(project));
     expect(parsed.options.defaults).toEqual({
       defaultFamilyId: "family-7",
       memberRigidBothEnds: false,
+      diagramMode: "moment",
+      deformationScale: 25,
     });
+  });
+
+  test("rejects an invalid results-view default", () => {
+    expect(() =>
+      parseProject({ options: { defaults: { diagramMode: "none" } } }),
+    ).toThrow(ProjectValidationError);
+    expect(() =>
+      parseProject({ options: { defaults: { deformationScale: 0 } } }),
+    ).toThrow(ProjectValidationError);
   });
 
   test("rejects an empty default family id", () => {

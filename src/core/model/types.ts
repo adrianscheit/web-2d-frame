@@ -169,17 +169,39 @@ export interface SolverSettings {
 
 export const DEFAULT_SOLVER_SETTINGS: SolverSettings = { g: 9.81, includeSelfWeight: true };
 
+/** Results-view diagram selector modes. */
+export type DiagramMode = "deformed" | "displacement" | "axial" | "shear" | "moment" | "checks";
+
+/** All valid results-view diagram modes (used for schema validation). */
+export const DIAGRAM_MODES: readonly DiagramMode[] = [
+  "deformed",
+  "displacement",
+  "axial",
+  "shear",
+  "moment",
+  "checks",
+];
+
 /** Project-level editor defaults saved in project JSON (`options.defaults`). */
 export interface ProjectDefaults {
   /** Family preselected for newly drawn members (null when no families exist). */
   defaultFamilyId: string | null;
   /** New members are rigidly connected at both ends (false = hinged at both ends). */
   memberRigidBothEnds: boolean;
+  /** Last results view mode (diagram selector), preserved between solver runs. */
+  diagramMode: DiagramMode;
+  /**
+   * Last deformed-shape scale chosen by the user, preserved between solver
+   * runs. `null` means "auto-fit after each solve".
+   */
+  deformationScale: number | null;
 }
 
 export const DEFAULT_PROJECT_DEFAULTS: ProjectDefaults = {
   defaultFamilyId: null,
   memberRigidBothEnds: true,
+  diagramMode: "deformed",
+  deformationScale: null,
 };
 
 export interface ProjectOptions {

@@ -2,7 +2,7 @@
  * Pure scene builder: converts the domain model + UI state into renderable
  * primitives (world coordinates). Testable without WebGL.
  */
-import type { DisplayUnits, Member, Node, Project } from "../core/model/types.ts";
+import type { DiagramMode, DisplayUnits, Member, Node, Project } from "../core/model/types.ts";
 import { distributionFactor } from "../core/model/types.ts";
 import type { DiagramPoint, MemberResult, SolverResult } from "../core/model/results.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
@@ -138,7 +138,7 @@ export function memberLabelLayout(a: Vec2, b: Vec2, camera: Camera): MemberLabel
   return { position: camera.screenToWorld(labelScreen), rotation };
 }
 
-export type DiagramMode = "deformed" | "displacement" | "axial" | "shear" | "moment" | "checks";
+export type { DiagramMode } from "../core/model/types.ts";
 
 export interface LiveDraw {
   from: Vec2;

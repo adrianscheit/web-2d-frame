@@ -40,7 +40,6 @@ export interface RibbonCallbacks {
   onMemberRigidBothEndsChange(rigid: boolean): void;
   onUndo(): void;
   onRedo(): void;
-  onRunSolver(): void;
   onDiagramMode(mode: DiagramMode): void;
   onDeformationScale(scale: number): void;
 }
@@ -223,7 +222,8 @@ export function renderRibbon(
     return;
   }
 
-  // Merged Solver / Results tab
+  // Results tab: the solver runs automatically when the tab is opened without
+  // results; the Run Solver button lives in the editor (viewport corner).
   const scaleInput = el("input", {
     class: "input input--small",
     attrs: { type: "number", min: "0", step: "1", "data-control": "deformation-scale" },
@@ -247,13 +247,6 @@ export function renderRibbon(
   };
 
   container.append(
-    group(
-      "Solve",
-      button("▶️ Run Solver", callbacks.onRunSolver, {
-        class: "btn btn--ribbon btn--primary",
-        title: "Run the static analysis in a background worker and show the results.",
-      }),
-    ),
     group(
       "Diagrams",
       diagramButton("📊 N", "axial", "Show the axial force diagram."),
@@ -287,7 +280,7 @@ export function renderRibbon(
         class: "ribbon-note",
         text: state.hasResults
           ? "✅ Results available — click nodes, members or reactions to inspect results and diagrams; drag empty canvas to pan"
-          : "No results yet — run the solver",
+          : "No results yet — run the solver from the editor",
       }),
     ),
   );
