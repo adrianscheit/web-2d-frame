@@ -524,6 +524,9 @@ const propertiesContext: PropertiesContext = {
   onConnectAllRigid: (nodeId) => {
     void mutateProject((p) => editing.connectAllRigidGroups(p, nodeId));
   },
+  onClose: () => {
+    editor.setSelection(null, null);
+  },
 };
 
 

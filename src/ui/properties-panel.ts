@@ -86,13 +86,32 @@ export interface PropertiesContext {
   onCreateRigidGroup(nodeId: string, memberIds: string[]): void;
   onBreakRigidGroups(nodeId: string): void;
   onConnectAllRigid(nodeId: string): void;
+  /** Close the panel by clearing the current selection. */
+  onClose(): void;
 }
 
-function header(title: string, badge: string, selected: boolean): HTMLElement {
+function header(
+  title: string,
+  badge: string,
+  selected: boolean,
+  onClose: () => void,
+): HTMLElement {
   return el(
     "div",
     { class: "props-header" },
-    el("h2", { class: "props-title", text: title }),
+    el(
+      "div",
+      { class: "props-header__row" },
+      el("h2", { class: "props-title", text: title }),
+      button("✕", onClose, {
+        class: "props-close",
+        title: "Close properties panel (clear selection)",
+        attrs: {
+          "aria-label": "Close properties panel",
+          "data-action": "props-close",
+        },
+      }),
+    ),
     el("span", {
       class: `props-badge ${selected ? "props-badge--selected" : "props-badge--default"}`,
       text: badge,
@@ -540,7 +559,7 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
   magInput.addEventListener("change", applyLoad);
   angleInput.addEventListener("change", applyLoad);
 
-  container.append(header("Properties", "Selected: Member", true));
+  container.append(header("Properties", "Selected: Member", true, ctx.onClose));
   renderValidationSection(container, ctx, "member", member.id);
   if (ctx.results) renderMemberResultsSection(container, ctx, member, ctx.results);
   container.append(
@@ -890,7 +909,7 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
   angleInput.addEventListener("change", applyLoad);
   mzInput.addEventListener("change", applyLoad);
 
-  container.append(header("Properties", "Selected: Node", true));
+  container.append(header("Properties", "Selected: Node", true, ctx.onClose));
   renderValidationSection(container, ctx, "node", node.id);
   if (ctx.results) renderNodeResultsSection(container, ctx, node, ctx.results);
   container.append(
