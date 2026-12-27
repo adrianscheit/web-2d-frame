@@ -11,6 +11,7 @@ import { memberTransverseDisplacement, sampleMemberDeformation } from "../core/m
 import { computeIndicativeChecks, type MemberCheck } from "../core/checks/indicative.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
+import { familyLabel, hexToRgb } from "../core/model/families.ts";
 import type { ValidationReport } from "../core/validator/validator.ts";
 import type { Camera } from "./camera.ts";
 import { COLORS, type Color, type Primitive, type TextPrimitive, type Vec2 } from "./primitives.ts";
@@ -21,12 +22,18 @@ import { formatLength, formatStress } from "../ui/units.ts";
 
 export function memberLabelText(
   member: Member,
+  families: Map<string, { name?: string; materialId: string; sectionTypeId: string }>,
   materials: Map<string, { name: string }>,
   sections: Map<string, { name: string }>,
 ): string {
-  const material = materials.get(member.materialId)?.name ?? "Unknown material";
-  const section = sections.get(member.sectionTypeId)?.name ?? "Unknown section";
-  return `${material} · ${section}`;
+  const family = families.get(member.familyId);
+  const materialName = family
+    ? materials.get(family.materialId)?.name ?? "Unknown material"
+    : "Unknown material";
+  const sectionName = family
+    ? sections.get(family.sectionTypeId)?.name ?? "Unknown section"
+    : "Unknown section";
+  return familyLabel(family, materialName, sectionName);
 }
 
 /** Maximum characters per line before a member label is wrapped into multiple lines. */
@@ -380,6 +387,7 @@ export function buildScene(input: SceneInput): Primitive[] {
   const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
   const materialById = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
   const sectionById = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
+  const familyById = new Map(project.families.map((f) => [f.id, f] as const));
   const dofMap = buildDofMap(project);
 
   if (input.showGrid) primitives.push(...buildGrid(camera));
@@ -416,7 +424,9 @@ export function buildScene(input: SceneInput): Primitive[] {
     const a = nodeById.get(member.nodeI);
     const b = nodeById.get(member.nodeJ);
     if (!a || !b) continue;
-    let color: Color = COLORS.member;
+    const family = familyById.get(member.familyId);
+    const rgb = family ? hexToRgb(family.color) : null;
+    let color: Color = rgb ? [rgb[0], rgb[1], rgb[2], 1] : COLORS.member;
     let width = 2.5;
     if (errorMembers.has(member.id)) color = COLORS.memberError;
     else if (warningMembers.has(member.id)) color = COLORS.memberWarning;
@@ -440,7 +450,10 @@ export function buildScene(input: SceneInput): Primitive[] {
     if (input.showLabels) {
       const labelLayout = memberLabelLayout(a, b, camera);
       const labelLines: LabelLine[] = [
-        { text: memberLabelText(member, materialById, sectionById), color: LABEL_TEXT_COLOR },
+        {
+          text: memberLabelText(member, familyById, materialById, sectionById),
+          color: LABEL_TEXT_COLOR,
+        },
       ];
       const check = checksByMemberId.get(member.id);
       if (check) labelLines.push(...memberCheckLabelLines(check, project.options.units));

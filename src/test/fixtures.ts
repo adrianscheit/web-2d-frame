@@ -1,9 +1,39 @@
 /** Shared test fixtures for unit tests (strict SI). */
 import { createEmptyProject } from "../core/schema/schema.ts";
 import type { Project, SupportKind } from "../core/model/types.ts";
+import { nextId } from "../core/model/editing.ts";
+import { nextFamilyColor } from "../core/model/families.ts";
 
 export const STEEL = "steel-S235";
 export const HEA200 = "HEA200";
+
+/** Find or create a family for the given material/section (optional name). */
+export function ensureFamily(
+  project: Project,
+  materialId = STEEL,
+  sectionTypeId = HEA200,
+  name?: string,
+): string {
+  const existing = project.families.find((family) =>
+    name
+      ? family.name === name &&
+        family.materialId === materialId &&
+        family.sectionTypeId === sectionTypeId
+      : !family.name &&
+        family.materialId === materialId &&
+        family.sectionTypeId === sectionTypeId,
+  );
+  if (existing) return existing.id;
+  const id = nextId("family-", project.families.map((family) => family.id));
+  project.families.push({
+    id,
+    materialId,
+    sectionTypeId,
+    color: nextFamilyColor(project.families),
+    ...(name ? { name } : {}),
+  });
+  return id;
+}
 
 export function makeProject(): Project {
   const p = createEmptyProject("Test");
@@ -23,8 +53,10 @@ export function addMember(
   nodeJ: string,
   materialId = STEEL,
   sectionTypeId = HEA200,
-): void {
-  project.members.push({ id, nodeI, nodeJ, materialId, sectionTypeId });
+): string {
+  const familyId = ensureFamily(project, materialId, sectionTypeId);
+  project.members.push({ id, nodeI, nodeJ, familyId });
+  return familyId;
 }
 
 export function addSupport(project: Project, nodeId: string, kind: SupportKind): void {

@@ -767,13 +767,40 @@ body,
   white-space: nowrap;
 }
 
-.takeoff-table td:nth-child(3),
 .takeoff-table td:nth-child(4),
 .takeoff-table td:nth-child(5),
-.takeoff-table th:nth-child(3),
+.takeoff-table td:nth-child(6),
 .takeoff-table th:nth-child(4),
-.takeoff-table th:nth-child(5) {
+.takeoff-table th:nth-child(5),
+.takeoff-table th:nth-child(6) {
   text-align: right;
+}
+
+.family-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.family-swatch {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 0.25);
+  background: #1e293b;
+}
+
+.family-swatch--form {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.family-color-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .takeoff-table--materials td:nth-child(2),

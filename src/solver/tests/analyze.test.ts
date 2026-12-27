@@ -351,9 +351,19 @@ describe("analyzeProject — errors", () => {
     expect(() => analyzeProject(p)).toThrow(SolverError);
   });
 
-  test("rejects unknown material references", () => {
+  test("rejects unknown family references", () => {
     const p = simplySupportedBeam(4);
-    p.members[0]!.materialId = "does-not-exist";
+    p.members[0]!.familyId = "does-not-exist";
     expect(() => analyzeProject(p)).toThrow(SolverError);
+  });
+
+  test("rejects families with unknown material or section references", () => {
+    const p = simplySupportedBeam(4);
+    p.families[0]!.materialId = "does-not-exist";
+    expect(() => analyzeProject(p)).toThrow(SolverError);
+
+    const q = simplySupportedBeam(4);
+    q.families[0]!.sectionTypeId = "does-not-exist";
+    expect(() => analyzeProject(q)).toThrow(SolverError);
   });
 });

@@ -25,7 +25,7 @@ This file holds only rules, architecture and conventions — keep it that way.
 ```text
 index.html               # app shell (ribbon + WebGL2 canvas + text overlay)
 src/core/                # pure TypeScript (zero UI or WebGL dependencies)
-  model/                 # domain types, results, angles, deformation, editing, quantities
+  model/                 # domain types, results, angles, deformation, editing, quantities, families
   history.ts             # snapshot-based undo/redo history
   schema/schema.ts       # JSON validation, migration (schemaVersion), serialization
   materials/library.ts   # built-in material library
@@ -62,6 +62,7 @@ src/ui/                  # ribbon UI, modals, editor interactions, import/export
   dialogs.ts             # project options, solver settings, progress, save prompt
   load-distributions.ts  # member load distribution helpers
   library-dialog.ts      # separate Materials and Sections library dialogs
+  families-dialog.ts     # Families Manager (material + section + colour)
   quantities-dialog.ts   # derived quantity breakdown dialog
   welcome-dialog.ts      # startup welcome/privacy dialog
   modal.ts / dom.ts      # modal system and DOM helpers
@@ -91,11 +92,12 @@ docs/FEATURES.md         # user-facing feature reference
   * Each member end at a node belongs to **at most one** group (0 or 1); a group needs at least 2 members.
   * **Canvas GUI, no technical member IDs in dialogs:** groups are drawn as **arcs** around the node, created/edited/broken in the node Properties panel, and by dragging members onto members or arcs on the canvas.
 
-## 5. Data Model (Materials & Sections)
+## 5. Data Model (Families, Materials & Sections)
 
+* **Family:** `id`, `materialId`, `sectionTypeId`, `color` (limited dark palette), optional `name`. Members reference `familyId` only; family labels are the optional name plus material and section. Names and unnamed material/section pairs must be unique; two families sharing material and section must have distinct custom names.
 * **Material:** `id`, `name`, `standard`, `E`, `fy` or `fck`, `density`.
 * **SectionType:** `id`, `name`, `shape` (`'I' | 'RHS' | 'RECT'`), `A`, `Iz`, `Wz`, `dimensions`.
-* Built-in libraries are the base; project entries extend it (**custom**) or override a built-in id (**customized**). Saving embeds used built-ins plus all custom/customized items, dropping unused unmodified built-ins. Import accepts custom/customized entries only. There is no "family" grouping concept.
+* Built-in libraries are the base; project entries extend it (**custom**) or override a built-in id (**customized**). Saving embeds used built-ins plus all custom/customized items and all project families, dropping unused unmodified built-ins. Import accepts custom/customized entries plus families.
 
 ## 6. UI / UX Invariants
 

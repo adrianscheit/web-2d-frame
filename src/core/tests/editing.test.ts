@@ -13,6 +13,8 @@ import {
   extractProjectLibrary,
   findMemberNear,
   materialOrigin,
+  removeFamily,
+  usedFamilyIds,
   memberLoadValues,
   mergeCoincidentNodes,
   mergeNodeIntoCoincident,
@@ -42,6 +44,7 @@ import {
   addNode,
   addSupport,
   addUdl,
+  ensureFamily,
   makeProject,
   simplySupportedBeam,
 } from "../../test/fixtures.ts";
@@ -123,7 +126,8 @@ describe("member splitting", () => {
 
   test("addMemberBetween splits an existing member and connects the new one", () => {
     const p = simplySupportedBeam(4);
-    const member = addMemberBetween(p, { x: 2, y: 0 }, { x: 2, y: 3 }, "steel-S235", "HEA200", 0.05);
+    const familyId = ensureFamily(p, "steel-S235", "HEA200");
+    const member = addMemberBetween(p, { x: 2, y: 0 }, { x: 2, y: 3 }, familyId, 0.05);
     expect(member).not.toBeNull();
     expect(p.members).toHaveLength(3);
     expect(p.nodes).toHaveLength(4);
@@ -337,10 +341,28 @@ describe("library origins, usage and import", () => {
     ).toBe("custom");
   });
 
-  test("used id helpers reflect member references", () => {
+  test("used id helpers reflect family references of members", () => {
     const p = simplySupportedBeam(4);
+    expect([...usedFamilyIds(p)]).toEqual([p.families[0]!.id]);
     expect([...usedMaterialIds(p)]).toEqual(["steel-S235"]);
     expect([...usedSectionTypeIds(p)]).toEqual(["HEA200"]);
+  });
+
+  test("removeFamily deletes the family and its members", () => {
+    const p = simplySupportedBeam(4);
+    removeFamily(p, p.families[0]!.id);
+    expect(p.families).toHaveLength(0);
+    expect(p.members).toHaveLength(0);
+    // Supports stay, orphaned free nodes are cleaned up.
+    expect(p.nodes.some((n) => n.id === "n1")).toBe(true);
+  });
+
+  test("extractProjectLibrary includes all families", () => {
+    const p = simplySupportedBeam(4);
+    ensureFamily(p, "steel-S355", "HEB300", "Top chord");
+    const library = extractProjectLibrary(p);
+    expect(library.families).toHaveLength(2);
+    expect(library.families.map((f) => f.name ?? "").sort()).toEqual(["", "Top chord"]);
   });
 
   test("extractProjectLibrary keeps only custom and customized entries", () => {
@@ -371,6 +393,10 @@ describe("library origins, usage and import", () => {
       ],
       sectionTypes: [
         { id: "HEA200", name: "HEA 200", shape: "I" as const, A: 5.38e-3, Iz: 3.692e-5, Wz: 4e-4, dimensions: {} },
+      ],
+      families: [
+        { id: "family-1", materialId: "steel-S235", sectionTypeId: "HEA200", color: "#1e293b" },
+        { id: "family-2", materialId: "steel-S355", sectionTypeId: "HEB300", color: "#1d4ed8", name: "Top chord" },
       ],
     };
     expect(countLibraryConflicts(target, library)).toBe(1);
@@ -678,8 +704,7 @@ describe("snapping and clean coordinates", () => {
       p,
       { x: 0, y: 0 },
       { x: 0.3, y: 0.1 },
-      "steel-S235",
-      "HEA200",
+      ensureFamily(p, "steel-S235", "HEA200"),
       0.01,
     );
     expect(member).not.toBeNull();

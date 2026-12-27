@@ -91,20 +91,39 @@ describe("steel truss bridge example", () => {
     expect(report.isValid).toBe(true);
   });
 
-  test("uses one S355 steel material for every member", () => {
+  test("uses one S355 steel material for every member via families", () => {
     const material = findMaterial("steel-S355");
     expect(material).toBeDefined();
-    expect(project.members.every((m) => m.materialId === "steel-S355")).toBe(true);
+    const familyById = new Map(project.families.map((f) => [f.id, f] as const));
+    expect(
+      project.members.every((m) => familyById.get(m.familyId)?.materialId === "steel-S355"),
+    ).toBe(true);
+  });
+
+  test("top and bottom chords use different families with the same material and section", () => {
+    const familyById = new Map(project.families.map((f) => [f.id, f] as const));
+    const top = project.members.find((m) => m.id === "MT1")!;
+    const bottom = project.members.find((m) => m.id === "MB1")!;
+    expect(top.familyId).not.toBe(bottom.familyId);
+    const topFamily = familyById.get(top.familyId)!;
+    const bottomFamily = familyById.get(bottom.familyId)!;
+    expect(topFamily.materialId).toBe("steel-S355");
+    expect(bottomFamily.materialId).toBe("steel-S355");
+    expect(topFamily.sectionTypeId).toBe("HEB300");
+    expect(bottomFamily.sectionTypeId).toBe("HEB300");
+    expect(topFamily.name).toBe("Top chord");
+    expect(bottomFamily.name).toBe("Bottom chord");
+    expect(topFamily.color).not.toBe(bottomFamily.color);
   });
 
   test("uses different section shapes with biggest chords, medium road and smaller web", () => {
+    const familyById = new Map(project.families.map((f) => [f.id, f] as const));
+    const sectionOfMember = (member: (typeof project.members)[number]) =>
+      findSectionType(familyById.get(member.familyId)!.sectionTypeId)!;
     const byId = new Map(project.members.map((m) => [m.id, m]));
-    const sectionOf = (id: string) => {
-      const member = byId.get(id)!;
-      return findSectionType(member.sectionTypeId)!;
-    };
+    const sectionOf = (id: string) => sectionOfMember(byId.get(id)!);
 
-    const shapes = new Set(project.members.map((m) => findSectionType(m.sectionTypeId)!.shape));
+    const shapes = new Set(project.members.map((m) => sectionOfMember(m).shape));
     expect(shapes.size).toBeGreaterThanOrEqual(2);
     expect(shapes.has("I")).toBe(true);
     expect(shapes.has("RHS")).toBe(true);
@@ -189,10 +208,12 @@ describe("steel truss bridge example", () => {
       return sum + Math.abs(node.load.fy);
     }, 0);
     const density = findMaterial("steel-S355")!.density;
+    const familyById = new Map(project.families.map((f) => [f.id, f] as const));
     const selfWeight = project.members.reduce((sum, member) => {
       const a = project.nodes.find((n) => n.id === member.nodeI)!;
       const b = project.nodes.find((n) => n.id === member.nodeJ)!;
-      const section = findSectionType(member.sectionTypeId)!;
+      const family = familyById.get(member.familyId)!;
+      const section = findSectionType(family.sectionTypeId)!;
       return sum + section.A * Math.hypot(b.x - a.x, b.y - a.y) * density * project.options.solver.g;
     }, 0);
     const totalVertical = result.reactions.reduce((sum, r) => sum + r.fy, 0);

@@ -5,6 +5,7 @@
  * reaction/displacement data on top.
  */
 import type {
+  Family,
   Material,
   Member,
   MemberLoadDistribution,
@@ -14,6 +15,7 @@ import type {
   SupportKind,
 } from "../core/model/types.ts";
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
+import { familyLabel } from "../core/model/families.ts";
 import type { SolverResult } from "../core/model/results.ts";
 import { computeIndicativeChecks } from "../core/checks/indicative.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
@@ -65,8 +67,7 @@ export interface PropertiesContext {
   results: SolverResult | null;
   selectedNodeId: string | null;
   selectedMemberId: string | null;
-  onMemberMaterial(memberId: string, materialId: string): void;
-  onMemberSection(memberId: string, sectionTypeId: string): void;
+  onMemberFamily(memberId: string, familyId: string): void;
   onMemberLoad(memberId: string, values: MemberLoadValues | null): void;
   onNodeMove(nodeId: string, x: number, y: number): void;
   onSupportKind(nodeId: string, kind: SupportKind | null): void;
@@ -97,28 +98,27 @@ function header(title: string, badge: string, selected: boolean): HTMLElement {
   );
 }
 
-function materialSelect(
+function familySelect(
   project: Project,
   value: string,
   onChange: (id: string) => void,
   prop: string,
 ): HTMLSelectElement {
-  return select(
-    mergeMaterials(project.materials).map((m) => ({ value: m.id, label: m.name })),
-    value,
-    onChange,
-    { "data-prop": prop },
+  const materialNames = new Map(
+    mergeMaterials(project.materials).map((m) => [m.id, m.name] as const),
   );
-}
-
-function sectionSelect(
-  project: Project,
-  value: string,
-  onChange: (id: string) => void,
-  prop: string,
-): HTMLSelectElement {
+  const sectionNames = new Map(
+    mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s.name] as const),
+  );
   return select(
-    mergeSectionTypes(project.sectionTypes).map((s) => ({ value: s.id, label: s.name })),
+    project.families.map((family) => ({
+      value: family.id,
+      label: familyLabel(
+        family,
+        materialNames.get(family.materialId) ?? family.materialId,
+        sectionNames.get(family.sectionTypeId) ?? family.sectionTypeId,
+      ),
+    })),
     value,
     onChange,
     { "data-prop": prop },
@@ -439,25 +439,22 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
   const nodeI = ctx.project.nodes.find((n) => n.id === member.nodeI);
   const nodeJ = ctx.project.nodes.find((n) => n.id === member.nodeJ);
   const length = nodeI && nodeJ ? Math.hypot(nodeJ.x - nodeI.x, nodeJ.y - nodeI.y) : 0;
-  const material = mergeMaterials(ctx.project.materials).find((m) => m.id === member.materialId);
-  const section = mergeSectionTypes(ctx.project.sectionTypes).find(
-    (s) => s.id === member.sectionTypeId,
-  );
+  const family = ctx.project.families.find((f) => f.id === member.familyId);
+  const material = family
+    ? mergeMaterials(ctx.project.materials).find((m) => m.id === family.materialId)
+    : undefined;
+  const section = family
+    ? mergeSectionTypes(ctx.project.sectionTypes).find((s) => s.id === family.sectionTypeId)
+    : undefined;
   // SI: kg = density (kg/m³) × area (m²) × length (m).
   const mass = material && section ? material.density * section.A * length : null;
   const forceUnit = ctx.project.options.units.forceUnit;
 
-  const matSelect = materialSelect(
+  const famSelect = familySelect(
     ctx.project,
-    member.materialId,
-    (id) => ctx.onMemberMaterial(member.id, id),
-    "member-material",
-  );
-  const secSelect = sectionSelect(
-    ctx.project,
-    member.sectionTypeId,
-    (id) => ctx.onMemberSection(member.id, id),
-    "member-section",
+    member.familyId,
+    (id) => ctx.onMemberFamily(member.id, id),
+    "member-family",
   );
 
   const current = memberLoadValues(member.load) ?? {
@@ -488,8 +485,9 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
   container.append(header("Properties", "Selected: Member", true));
   if (ctx.results) renderMemberResultsSection(container, ctx, member, ctx.results);
   container.append(
-    field("Material", matSelect),
-    field("Section", secSelect),
+    field("Family", famSelect),
+    propsRow("Material", material?.name ?? "—", { "data-prop": "member-material" }),
+    propsRow("Section", section?.name ?? "—", { "data-prop": "member-section" }),
     el(
       "div",
       { class: "props-row" },
@@ -537,6 +535,7 @@ function describeMemberAtNode(
   project: Project,
   node: Node,
   member: Member,
+  families: Map<string, Family>,
   materials: Map<string, Material>,
   sections: Map<string, SectionType>,
 ): MemberAtNodeInfo | null {
@@ -545,10 +544,15 @@ function describeMemberAtNode(
   if (!other) return null;
   const angle = directionToAngle(other.x - node.x, other.y - node.y);
   const length = Math.hypot(other.x - node.x, other.y - node.y);
-  const material = materials.get(member.materialId)?.name ?? "Unknown material";
-  const section = sections.get(member.sectionTypeId)?.name ?? "Unknown section";
+  const family = families.get(member.familyId);
+  const materialName = family
+    ? materials.get(family.materialId)?.name ?? "Unknown material"
+    : "Unknown material";
+  const sectionName = family
+    ? sections.get(family.sectionTypeId)?.name ?? "Unknown section"
+    : "Unknown section";
   return {
-    description: `${material} · ${section} · ${formatLength(length, project.options.units.lengthUnit, 2)}`,
+    description: `${familyLabel(family, materialName, sectionName)} · ${formatLength(length, project.options.units.lengthUnit, 2)}`,
     angle,
     length,
   };
@@ -561,6 +565,7 @@ function renderConnectedMembersSection(
 ): void {
   const project = ctx.project;
   const incident = incidentMembers(project, node.id);
+  const families = new Map(project.families.map((f) => [f.id, f] as const));
   const materials = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
   const sections = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
 
@@ -580,7 +585,7 @@ function renderConnectedMembersSection(
   const unit = project.options.units.lengthUnit;
   const list = el("div", { class: "props-member-list" });
   for (const member of incident) {
-    const info = describeMemberAtNode(project, node, member, materials, sections);
+    const info = describeMemberAtNode(project, node, member, families, materials, sections);
     if (!info) continue;
     const angleText = info.angle.toFixed(2);
     const angleInput = numberInput(Number(angleText), {
@@ -651,10 +656,11 @@ function renderRigidGroupsSection(container: HTMLElement, ctx: PropertiesContext
       }),
     );
   }
+  const families = new Map(project.families.map((f) => [f.id, f] as const));
   const materials = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
   const sections = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
   const describe = (member: Member): MemberAtNodeInfo | null =>
-    describeMemberAtNode(project, node, member, materials, sections);
+    describeMemberAtNode(project, node, member, families, materials, sections);
 
   for (let displayIndex = 0; displayIndex < groups.length; displayIndex++) {
     const { group, rawIndex } = groups[displayIndex]!;

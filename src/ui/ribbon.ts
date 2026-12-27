@@ -2,6 +2,7 @@
 import type { Project } from "../core/model/types.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
 import { mergeSectionTypes } from "../core/sections/library.ts";
+import { familyLabel } from "../core/model/families.ts";
 import { button, el, select } from "./dom.ts";
 import type { DiagramMode } from "../renderer/scene.ts";
 import type { Tool } from "./editor.ts";
@@ -11,8 +12,7 @@ export type RibbonTab = "file" | "draw" | "results";
 export interface RibbonState {
   activeTab: RibbonTab;
   tool: Tool;
-  defaultMaterialId: string;
-  defaultSectionTypeId: string;
+  defaultFamilyId: string;
   diagramMode: DiagramMode;
   deformationScale: number;
   project: Project;
@@ -32,10 +32,10 @@ export interface RibbonCallbacks {
   onToolChange(tool: Tool): void;
   onMaterials(): void;
   onSections(): void;
+  onFamilies(): void;
   onImportLibrary(): void;
   onQuantities(): void;
-  onDefaultMaterialChange(materialId: string): void;
-  onDefaultSectionChange(sectionTypeId: string): void;
+  onDefaultFamilyChange(familyId: string): void;
   onUndo(): void;
   onRedo(): void;
   onRunSolver(): void;
@@ -105,9 +105,9 @@ export function renderRibbon(
           title: "Open the section library to view or add section types.",
           attrs: { "data-action": "sections" },
         }),
-        button("📥 Import Materials/Sections", callbacks.onImportLibrary, {
+        button("📥 Import Materials/Sections/Families", callbacks.onImportLibrary, {
           class: "btn btn--ribbon",
-          title: "Import custom or customized materials and sections from another project JSON file.",
+          title: "Import custom or customized materials, sections and families from another project JSON file.",
           attrs: { "data-action": "import-library" },
         }),
       ),
@@ -137,22 +137,26 @@ export function renderRibbon(
     });
     redoButton.disabled = !state.canRedo;
 
-    const materialSelect = select(
-      mergeMaterials(state.project.materials).map((m) => ({ value: m.id, label: m.name })),
-      state.defaultMaterialId,
-      (value) => callbacks.onDefaultMaterialChange(value),
-      {
-        "data-prop": "ribbon-default-material",
-        title: "Material used for newly drawn members.",
-      },
+    const materialNames = new Map(
+      mergeMaterials(state.project.materials).map((m) => [m.id, m.name] as const),
     );
-    const sectionSelect = select(
-      mergeSectionTypes(state.project.sectionTypes).map((s) => ({ value: s.id, label: s.name })),
-      state.defaultSectionTypeId,
-      (value) => callbacks.onDefaultSectionChange(value),
+    const sectionNames = new Map(
+      mergeSectionTypes(state.project.sectionTypes).map((s) => [s.id, s.name] as const),
+    );
+    const familySelect = select(
+      state.project.families.map((family) => ({
+        value: family.id,
+        label: familyLabel(
+          family,
+          materialNames.get(family.materialId) ?? family.materialId,
+          sectionNames.get(family.sectionTypeId) ?? family.sectionTypeId,
+        ),
+      })),
+      state.defaultFamilyId,
+      (value) => callbacks.onDefaultFamilyChange(value),
       {
-        "data-prop": "ribbon-default-section",
-        title: "Section used for newly drawn members.",
+        "data-prop": "ribbon-default-family",
+        title: "Family used for newly drawn members.",
       },
     );
     container.append(
@@ -167,16 +171,15 @@ export function renderRibbon(
         ),
         el(
           "label",
-          { class: "ribbon-field", title: "Default material for newly drawn members." },
-          el("span", { text: "Material" }),
-          materialSelect,
+          { class: "ribbon-field", title: "Default family for newly drawn members." },
+          el("span", { text: "Family" }),
+          familySelect,
         ),
-        el(
-          "label",
-          { class: "ribbon-field", title: "Default section for newly drawn members." },
-          el("span", { text: "Section" }),
-          sectionSelect,
-        ),
+        button("🗂️ Families Manager", callbacks.onFamilies, {
+          class: "btn btn--ribbon",
+          title: "Add, edit or delete member families (material + section + colour).",
+          attrs: { "data-action": "families-manager" },
+        }),
       ),
       group("History", undoButton, redoButton),
       group(

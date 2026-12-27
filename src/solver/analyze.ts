@@ -106,6 +106,7 @@ export function analyzeProject(
   const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
   const materialById = new Map(mergeMaterials(project.materials).map((m) => [m.id, m]));
   const sectionById = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s]));
+  const familyById = new Map(project.families.map((f) => [f.id, f]));
 
   report(0.08, "Mapping degrees of freedom");
   const dofMap = buildDofMap(project);
@@ -120,21 +121,28 @@ export function analyzeProject(
   for (const member of project.members) {
     const nodeI = nodeById.get(member.nodeI);
     const nodeJ = nodeById.get(member.nodeJ);
-    const material = materialById.get(member.materialId);
-    const section = sectionById.get(member.sectionTypeId);
+    const family = familyById.get(member.familyId);
+    const material = family ? materialById.get(family.materialId) : undefined;
+    const section = family ? sectionById.get(family.sectionTypeId) : undefined;
     if (!nodeI || !nodeJ) {
       throw new SolverError("INVALID_MODEL", `Member ${member.id} references a missing node.`);
+    }
+    if (!family) {
+      throw new SolverError(
+        "INVALID_MODEL",
+        `Member ${member.id} references unknown family ${member.familyId}.`,
+      );
     }
     if (!material) {
       throw new SolverError(
         "INVALID_MODEL",
-        `Member ${member.id} references unknown material ${member.materialId}.`,
+        `Family ${family.id} references unknown material ${family.materialId}.`,
       );
     }
     if (!section) {
       throw new SolverError(
         "INVALID_MODEL",
-        `Member ${member.id} references unknown section ${member.sectionTypeId}.`,
+        `Family ${family.id} references unknown section ${family.sectionTypeId}.`,
       );
     }
 
@@ -216,8 +224,9 @@ export function analyzeProject(
 
   if (project.options.solver.includeSelfWeight) {
     for (const assembly of assemblies) {
-      const material = materialById.get(assembly.member.materialId);
-      const section = sectionById.get(assembly.member.sectionTypeId);
+      const family = familyById.get(assembly.member.familyId);
+      const material = family ? materialById.get(family.materialId) : undefined;
+      const section = family ? sectionById.get(family.sectionTypeId) : undefined;
       if (!material || !section) continue;
       addDistributedLoad(
         assembly,

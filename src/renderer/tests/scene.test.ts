@@ -68,6 +68,42 @@ describe("memberLabelLayout", () => {
 });
 
 describe("member label wrapping and indicative checks", () => {
+  test("member lines use the family colour and labels use the family label", () => {
+    const project = simplySupportedBeam(4);
+    project.families[0] = {
+      ...project.families[0]!,
+      name: "Main beam",
+      color: "#1d4ed8",
+    };
+    const primitives = buildScene({
+      project,
+      camera: testCamera(),
+      showGrid: false,
+      selectedNodeId: null,
+      selectedMemberId: null,
+      hoveredNodeId: null,
+      hoveredMemberId: null,
+      hoveredRigidArc: null,
+      validation: null,
+      liveDraw: null,
+      results: null,
+      diagramMode: "deformed",
+      deformationScale: 1,
+      showLabels: true,
+      showLoads: false,
+    });
+    const memberLine = primitives.find(
+      (p) => p.kind === "line" && p.color[0] === 0x1d / 255 && p.color[1] === 0x4e / 255,
+    );
+    expect(memberLine).toBeDefined();
+    const label = primitives.find(
+      (p): p is TextPrimitive => p.kind === "text" && p.text.includes("Main beam"),
+    );
+    expect(label).toBeDefined();
+    expect(label!.text).toContain("S235");
+    expect(label!.text).toContain("HEA 200");
+  });
+
   test("long labels wrap into multiple lines on whitespace", () => {
     const lines = wrapLabelLine("S235 · HEA200 · Very long material and section description", 20);
     expect(lines.length).toBeGreaterThan(1);

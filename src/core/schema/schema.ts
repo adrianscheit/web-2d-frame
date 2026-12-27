@@ -9,6 +9,7 @@ import {
   DEFAULT_PROJECT_OPTIONS,
   DEFAULT_SOLVER_SETTINGS,
   type DisplayUnits,
+  type Family,
   type Material,
   type Member,
   type MemberLoad,
@@ -23,6 +24,12 @@ import {
   type SupportKind,
 } from "../model/types.ts";
 import type { SolverResult } from "../model/results.ts";
+import {
+  DEFAULT_FAMILY_COLOR,
+  FAMILY_COLOR_HEXES,
+  createDefaultFamily,
+  normalizeFamilyName,
+} from "../model/families.ts";
 
 export const SCHEMA_VERSION = 1;
 
@@ -33,6 +40,7 @@ export const LIMITS = {
   maxRigidGroups: 5000,
   maxMaterials: 500,
   maxSectionTypes: 2000,
+  maxFamilies: 2000,
   maxStringLength: 200,
 } as const;
 
@@ -233,8 +241,7 @@ function parseMembers(value: Json, path: string): Member[] {
       id: nonEmptyString(obj.id, `${p}.id`),
       nodeI: nonEmptyString(obj.nodeI, `${p}.nodeI`),
       nodeJ: nonEmptyString(obj.nodeJ, `${p}.nodeJ`),
-      materialId: nonEmptyString(obj.materialId, `${p}.materialId`),
-      sectionTypeId: nonEmptyString(obj.sectionTypeId, `${p}.sectionTypeId`),
+      familyId: nonEmptyString(obj.familyId, `${p}.familyId`),
     };
     if (obj.load !== undefined && obj.load !== null) {
       member.load = parseMemberLoad(obj.load, `${p}.load`);
@@ -297,6 +304,26 @@ function parseSectionTypes(value: Json, path: string): SectionType[] {
   });
 }
 
+function parseFamilies(value: Json, path: string): Family[] {
+  return array(value, path, LIMITS.maxFamilies).map((raw, i) => {
+    const p = `${path}[${i}]`;
+    const obj = record(raw, p);
+    const family: Family = {
+      id: nonEmptyString(obj.id, `${p}.id`),
+      materialId: nonEmptyString(obj.materialId, `${p}.materialId`),
+      sectionTypeId: nonEmptyString(obj.sectionTypeId, `${p}.sectionTypeId`),
+      color:
+        obj.color === undefined || obj.color === null
+          ? DEFAULT_FAMILY_COLOR
+          : oneOf(obj.color, `${p}.color`, FAMILY_COLOR_HEXES),
+    };
+    const name = optionalString(obj.name, `${p}.name`);
+    const trimmed = normalizeFamilyName(name);
+    if (trimmed.length > 0) family.name = trimmed;
+    return family;
+  });
+}
+
 /**
  * Validate the schema version. The project is pre-MVP, so only version 1
  * exists; missing versions are treated as 1.
@@ -322,6 +349,7 @@ export function parseProject(raw: Json): Project {
     options: parseOptions(obj.options, "$.options"),
     nodes: parseNodes(obj.nodes ?? [], "$.nodes"),
     members: parseMembers(obj.members ?? [], "$.members"),
+    families: parseFamilies(obj.families ?? [], "$.families"),
     materials: parseMaterials(obj.materials ?? [], "$.materials"),
     sectionTypes: parseSectionTypes(obj.sectionTypes ?? [], "$.sectionTypes"),
   };
@@ -367,6 +395,7 @@ export function createEmptyProject(name = "Untitled"): Project {
     },
     nodes: [],
     members: [],
+    families: [createDefaultFamily()],
     materials: [],
     sectionTypes: [],
   };

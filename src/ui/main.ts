@@ -14,6 +14,8 @@ import { openProjectOptions, openProgressDialog } from "./dialogs.ts";
 import { openExampleDialog, openWelcomeDialog } from "./welcome-dialog.ts";
 import type { ExampleProject } from "./examples.ts";
 import { openMaterialsDialog, openSectionsDialog } from "./library-dialog.ts";
+import { openFamiliesDialog } from "./families-dialog.ts";
+import { createDefaultFamily, DEFAULT_FAMILY_ID } from "../core/model/families.ts";
 import { openQuantitiesDialog } from "./quantities-dialog.ts";
 import { renderPropertiesPanel, type NodalLoadValues, type PropertiesContext } from "./properties-panel.ts";
 import { downloadText, pickTextFile, projectFilename } from "./io.ts";
@@ -55,8 +57,7 @@ const history = new History<Project>((state) => structuredClone(state));
 let project: Project = createEmptyProject("Frame2D project");
 let activeTab: RibbonTab = "file";
 let dirty = false;
-let materialId = "steel-S235";
-let sectionTypeId = "HEA200";
+let defaultFamilyId = DEFAULT_FAMILY_ID;
 let statusMessage = "";
 let solverVersion: string | null = null;
 
@@ -197,12 +198,22 @@ function updateTechStatus(): void {
     "Live technical readout: hardware acceleration (WebGL2), FPS while rendering, last frame time, canvas size / pixel ratio, zoom.";
 }
 
+/** Ensure the project has at least one family and the default is still valid. */
+function ensureDefaultFamily(): void {
+  if (project.families.length === 0) {
+    project.families.push(createDefaultFamily());
+  }
+  if (!project.families.some((family) => family.id === defaultFamilyId)) {
+    defaultFamilyId = project.families[0]!.id;
+  }
+}
+
 function refreshRibbon(): void {
+  ensureDefaultFamily();
   const state: RibbonState = {
     activeTab,
     tool: editor.tool,
-    defaultMaterialId: materialId,
-    defaultSectionTypeId: sectionTypeId,
+    defaultFamilyId,
     diagramMode: editor.diagramMode,
     deformationScale: editor.deformationScale,
     project,
@@ -361,8 +372,7 @@ const editorHost: EditorHost = {
     refreshRibbon();
   },
   onStatus: (text) => setStatus(text),
-  getMaterialId: () => materialId,
-  getSectionTypeId: () => sectionTypeId,
+  getFamilyId: () => defaultFamilyId,
 };
 
 const propertiesContext: PropertiesContext = {
@@ -378,16 +388,10 @@ const propertiesContext: PropertiesContext = {
   get selectedMemberId() {
     return editor.selectedMemberId;
   },
-  onMemberMaterial: (memberId, id) => {
+  onMemberFamily: (memberId, id) => {
     void mutateProject((p) => {
       const member = p.members.find((m) => m.id === memberId);
-      if (member) member.materialId = id;
-    });
-  },
-  onMemberSection: (memberId, id) => {
-    void mutateProject((p) => {
-      const member = p.members.find((m) => m.id === memberId);
-      if (member) member.sectionTypeId = id;
+      if (member) member.familyId = id;
     });
   },
   onMemberLoad: (memberId, values) => {
@@ -476,6 +480,7 @@ async function newProject(): Promise<void> {
     if (!ok) return;
   }
   project = createEmptyProject("Frame2D project");
+  defaultFamilyId = project.families[0]?.id ?? DEFAULT_FAMILY_ID;
   history.clear();
   dirty = false;
   document.title = "Frame2D — 2D Frame Editor";
@@ -492,6 +497,8 @@ async function newProject(): Promise<void> {
  */
 function applyLoadedProject(loaded: Project, message: string): void {
   project = loaded;
+  ensureDefaultFamily();
+  defaultFamilyId = project.families[0]?.id ?? DEFAULT_FAMILY_ID;
   history.clear();
   dirty = false;
   document.title = `Frame2D — ${project.name}`;
@@ -594,6 +601,32 @@ async function sectionsLibrary(): Promise<void> {
   }
 }
 
+async function familiesManager(): Promise<void> {
+  const before = structuredClone(project);
+  const changed = await openFamiliesDialog(modalHost, project);
+  if (!changed) return;
+  if (project.results) {
+    const ok = await confirmDialog(
+      modalHost,
+      "Clear results?",
+      "Changing families can affect the model results. Continue?",
+      "Apply & clear",
+      "Cancel",
+    );
+    if (!ok) {
+      project = before;
+      refresh();
+      return;
+    }
+    delete project.results;
+    if (activeTab === "results") setActiveTab("draw");
+  }
+  ensureDefaultFamily();
+  history.push(before);
+  markDirty();
+  refresh();
+}
+
 /**
  * Import custom / customized materials and sections from another project JSON
  * file into the current project library. Base built-ins are already available
@@ -614,11 +647,15 @@ async function importLibrary(): Promise<void> {
     return;
   }
   const library = editing.extractProjectLibrary(source);
-  if (library.materials.length === 0 && library.sectionTypes.length === 0) {
+  if (
+    library.materials.length === 0 &&
+    library.sectionTypes.length === 0 &&
+    library.families.length === 0
+  ) {
     await alertDialog(
       modalHost,
       "Nothing to import",
-      `${file.name} contains no custom or customized materials/sections.`,
+      `${file.name} contains no custom or customized materials/sections/families.`,
     );
     return;
   }
@@ -637,15 +674,17 @@ async function importLibrary(): Promise<void> {
   const result = editing.mergeProjectLibrary(project, library);
   const importedMaterials = result.addedMaterials + result.updatedMaterials;
   const importedSections = result.addedSections + result.updatedSections;
-  if (importedMaterials === 0 && importedSections === 0) {
+  const importedFamilies = result.addedFamilies + result.updatedFamilies;
+  if (importedMaterials === 0 && importedSections === 0 && importedFamilies === 0) {
     setStatus(`Library already matches ${file.name}`);
     return;
   }
+  ensureDefaultFamily();
   history.push(before);
   markDirty();
   refresh();
   setStatus(
-    `Imported ${importedMaterials} material(s) and ${importedSections} section(s) from ${file.name}`,
+    `Imported ${importedMaterials} material(s), ${importedSections} section(s) and ${importedFamilies} family(ies) from ${file.name}`,
   );
 }
 
@@ -741,15 +780,11 @@ const ribbonCallbacks: RibbonCallbacks = {
   },
   onMaterials: () => void materialsLibrary(),
   onSections: () => void sectionsLibrary(),
+  onFamilies: () => void familiesManager(),
   onImportLibrary: () => void importLibrary(),
   onQuantities: () => openQuantitiesDialog(modalHost, project),
-  onDefaultMaterialChange: (id) => {
-    materialId = id;
-    refreshRibbon();
-    refreshProperties();
-  },
-  onDefaultSectionChange: (id) => {
-    sectionTypeId = id;
+  onDefaultFamilyChange: (id) => {
+    defaultFamilyId = id;
     refreshRibbon();
     refreshProperties();
   },

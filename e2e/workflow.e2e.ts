@@ -51,9 +51,10 @@ test("welcome dialog: Open file without results selects Draw/Edit", async ({ pag
           { id: "N1", x: 0, y: 0, support: "pin" },
           { id: "N2", x: 4, y: 0, support: "roller" },
         ],
-        members: [
-          { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S235", sectionTypeId: "HEA200" },
+        families: [
+          { id: "family-1", materialId: "steel-S235", sectionTypeId: "HEA200", color: "#1e293b" },
         ],
+        members: [{ id: "M1", nodeI: "N1", nodeJ: "N2", familyId: "family-1" }],
       }),
     ),
   });
@@ -217,13 +218,15 @@ test("opening a solved project jumps straight to the Results view", async ({ pag
       { id: "N1", x: 0, y: 0, support: "pin" },
       { id: "N2", x: 4, y: 0, support: "roller", load: { fx: 0, fy: -5000, mz: 0 } },
     ],
+    families: [
+      { id: "family-1", materialId: "steel-S235", sectionTypeId: "HEA200", color: "#1e293b" },
+    ],
     members: [
       {
         id: "M1",
         nodeI: "N1",
         nodeJ: "N2",
-        materialId: "steel-S235",
-        sectionTypeId: "HEA200",
+        familyId: "family-1",
         load: { q: 1000, angle: -90, distribution: "uniform" },
       },
     ],
@@ -358,8 +361,8 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(ribbon.locator('[data-tool="select"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-tool="pan"]')).toHaveCount(0);
   await expect(ribbon).toContainText("Member");
-  await expect(ribbon.locator('[data-prop="ribbon-default-material"]')).toBeVisible();
-  await expect(ribbon.locator('[data-prop="ribbon-default-section"]')).toBeVisible();
+  await expect(ribbon.locator('[data-prop="ribbon-default-family"]')).toBeVisible();
+  await expect(ribbon.locator('[data-action="families-manager"]')).toBeVisible();
   // Support and Loads live in the Properties panel, not in the Draw/Edit ribbon.
   await expect(ribbon).not.toContainText("Support");
   await expect(ribbon).not.toContainText("Loads");
@@ -371,7 +374,7 @@ test("ribbon groups, File library, tooltips and Esc returns to Select", async ({
   await expect(ribbon).not.toContainText("Rigid Groups");
   await expect(ribbon.locator('[data-tool="rigid-add"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-tool="rigid-remove"]')).toHaveCount(0);
-  await expect(ribbon).not.toContainText("Family");
+  await expect(ribbon).toContainText("Family");
   await expect(ribbon.locator('[data-tool="move"]')).toHaveCount(0);
   await expect(ribbon.locator('[data-tool="move-node"]')).toHaveCount(1);
   await expect(ribbon.locator('[data-toggle="grid"]')).toHaveCount(0);
@@ -653,10 +656,26 @@ test("properties panel, load selection and support editing", async ({ page }) =>
   await page.keyboard.press("Escape");
   await page.mouse.click(cx, cy);
   await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
-  await expect(panel.locator('[data-prop="member-material"]')).toHaveValue("steel-S235");
-  await expect(panel.locator('[data-prop="member-section"]')).toHaveValue("HEA200");
-  await panel.locator('[data-prop="member-section"]').selectOption("HEA300");
-  await expect(panel.locator('[data-prop="member-section"]')).toHaveValue("HEA300");
+  await expect(panel.locator('[data-prop="member-family"]')).toHaveValue("family-1");
+  await expect(panel.locator('[data-prop="member-material"]')).toHaveText("S235");
+  await expect(panel.locator('[data-prop="member-section"]')).toHaveText("HEA 200");
+
+  // Editing the family's section updates every member using it automatically.
+  await page.locator("#ribbon-panel").locator('[data-action="families-manager"]').click();
+  const familiesModal = page.locator(".modal");
+  await familiesModal
+    .locator('[data-family-id="family-1"]')
+    .locator('[data-action="edit-family"]')
+    .click();
+  await familiesModal.locator('[data-prop="family-section"]').selectOption("HEA300");
+  await familiesModal.getByRole("button", { name: /Save changes/ }).click();
+  await familiesModal.getByRole("button", { name: "Done" }).click();
+  await expect(familiesModal).toBeHidden();
+  await expect(panel.locator('[data-prop="member-section"]')).toHaveText("HEA 300");
+  // The panel is refreshed from the same selection, so select the member again.
+  await page.mouse.click(cx, cy);
+  await expect(panel.locator('[data-prop-badge="selected"]')).toContainText(/Selected: Member/);
+  await expect(panel.locator('[data-prop="member-section"]')).toHaveText("HEA 300");
 
   // Add a member load in the Properties panel (10 kN/m downward, default -90°).
   await panel.locator('[data-prop="member-load-magnitude"]').fill("10");
@@ -702,7 +721,7 @@ test("properties panel, load selection and support editing", async ({ page }) =>
   await expect(panel).toBeHidden();
 });
 
-test("File menu Materials & Sections summary dialog shows lengths and masses", async ({ page }) => {
+test("File menu Families & Materials summary dialog shows lengths and masses", async ({ page }) => {
   await page.goto("/");
   const welcome = page.locator(".modal");
   await welcome.locator('[data-action="welcome-example"]').click();
@@ -714,11 +733,14 @@ test("File menu Materials & Sections summary dialog shows lengths and masses", a
   await page.locator("#ribbon-panel").locator('[data-action="quantities"]').click();
   const summaryModal = page.locator(".modal");
   await expect(summaryModal).toBeVisible();
-  await expect(summaryModal).toContainText("Materials & Sections Summary");
+  await expect(summaryModal).toContainText("Families & Materials Summary");
+  await expect(summaryModal).toContainText("By family");
   // Single 4 m HEA 200 / S235 member: 7850 × 5.38e-3 × 4 = 168.93 kg.
-  await expect(summaryModal.locator('[data-section-id="HEA200"][data-material-id="steel-S235"]')).toContainText(
-    "168.93 kg",
-  );
+  const familyRow = summaryModal.locator('[data-family-id="family-1"]');
+  await expect(familyRow).toContainText("S235 · HEA 200");
+  await expect(familyRow.locator('[data-family-swatch="family-1"]')).toBeVisible();
+  await expect(familyRow).toHaveAttribute("data-family-color", "#1e293b");
+  await expect(familyRow).toContainText("168.93 kg");
   await expect(summaryModal.locator('[data-prop="takeoff-total-length"]')).toHaveText("400.000 cm");
   await expect(summaryModal.locator('[data-prop="takeoff-total-mass"]')).toHaveText("168.93 kg");
   // Per-material breakdown: material name, member count and total mass only.
@@ -834,6 +856,7 @@ test("library dialogs mark used items, allow editing built-ins and keep customiz
   const saved = JSON.parse(await readFile(path, "utf8")) as {
     materials: { id: string; E: number }[];
     sectionTypes: { id: string }[];
+    families: { id: string; materialId: string; sectionTypeId: string; color: string }[];
   };
   const materialIds = saved.materials.map((m) => m.id);
   expect(materialIds).toContain("steel-S235");
@@ -842,9 +865,12 @@ test("library dialogs mark used items, allow editing built-ins and keep customiz
   expect(materialIds).not.toContain("steel-S420");
   expect(saved.sectionTypes.map((s) => s.id)).toContain("HEA200");
   expect(saved.sectionTypes.map((s) => s.id)).not.toContain("RHS100x100x5");
+  expect(saved.families).toEqual([
+    { id: "family-1", materialId: "steel-S235", sectionTypeId: "HEA200", color: "#1e293b" },
+  ]);
 });
 
-test("File menu imports materials and sections from another project file", async ({ page }) => {
+test("File menu imports materials, sections and families from another project file", async ({ page }) => {
   await page.goto("/");
   await dismissWelcome(page);
   await page.locator('[data-tab="file"]').click();
@@ -882,12 +908,21 @@ test("File menu imports materials and sections from another project file", async
             dimensions: { b: 0.2, h: 0.5 },
           },
         ],
+        families: [
+          {
+            id: "custom-family-1",
+            materialId: "custom-material-1",
+            sectionTypeId: "custom-section-1",
+            color: "#1d4ed8",
+            name: "Imported Family",
+          },
+        ],
       }),
     ),
   });
 
   await expect(page.locator("#status-bar")).toContainText(
-    "Imported 1 material(s) and 1 section(s) from other.json",
+    "Imported 1 material(s), 1 section(s) and 1 family(ies) from other.json",
   );
 
   await page.locator("#ribbon-panel").locator('[data-action="materials"]').click();
@@ -909,6 +944,20 @@ test("File menu imports materials and sections from another project file", async
   );
   await sectionsModal.getByRole("button", { name: "Done" }).click();
   await expect(sectionsModal).toBeHidden();
+
+  // Families are imported too; the Families Manager lives in the Draw/Edit tab.
+  await page.locator('[data-tab="draw"]').click();
+  await page.locator("#ribbon-panel").locator('[data-action="families-manager"]').click();
+  const familiesModal = page.locator(".modal");
+  await expect(familiesModal.locator('[data-family-id="custom-family-1"]')).toContainText(
+    "Imported Family",
+  );
+  await expect(familiesModal.locator('[data-family-id="custom-family-1"]')).toHaveAttribute(
+    "data-family-color",
+    "#1d4ed8",
+  );
+  await familiesModal.getByRole("button", { name: "Done" }).click();
+  await expect(familiesModal).toBeHidden();
 });
 
 test("Move Node tool moves a selected node by click and merges nodes", async ({ page }) => {

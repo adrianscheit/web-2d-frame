@@ -40,8 +40,7 @@ export interface EditorHost {
   onSelectionChanged(nodeId: string | null, memberId: string | null): void;
   onToolChanged(tool: Tool): void;
   onStatus(text: string): void;
-  getMaterialId(): string;
-  getSectionTypeId(): string;
+  getFamilyId(): string;
 }
 
 const BACKGROUND: readonly [number, number, number, number] = [0.973, 0.98, 0.988, 1];
@@ -760,11 +759,10 @@ export class Editor {
   };
 
   private addMemberBetweenPoints(start: editing.Point, end: editing.Point): void {
-    const materialId = this.host.getMaterialId();
-    const sectionTypeId = this.host.getSectionTypeId();
+    const familyId = this.host.getFamilyId();
     const tolerance = this.tolerance(12);
     this.host.mutate((p) => {
-      editing.addMemberBetween(p, start, end, materialId, sectionTypeId, tolerance);
+      editing.addMemberBetween(p, start, end, familyId, tolerance);
     });
   }
 

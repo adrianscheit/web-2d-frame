@@ -30,8 +30,9 @@ export function hitNode(project: Project, point: Point, camera: Camera, toleranc
 export function hitMember(project: Project, point: Point, camera: Camera, tolerancePx = 8): MemberHit | null {
   const direct = findMemberNear(project, point, tolerancePx / camera.scale);
   if (direct) return direct;
-  // Member labels (material · section) are selectable together with the member.
+  // Member labels (family label) are selectable together with the member.
   const nodeById = new Map(project.nodes.map((n) => [n.id, n] as const));
+  const familyById = new Map(project.families.map((f) => [f.id, f] as const));
   const materialById = new Map(mergeMaterials(project.materials).map((m) => [m.id, m] as const));
   const sectionById = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s] as const));
   const screenPoint = camera.worldToScreen(point);
@@ -44,7 +45,7 @@ export function hitMember(project: Project, point: Point, camera: Camera, tolera
     const labelLayout = memberLabelLayout(a, b, camera);
     const labelWorld = labelLayout.position;
     const labelScreen = camera.worldToScreen(labelWorld);
-    const text = memberLabelText(member, materialById, sectionById);
+    const text = memberLabelText(member, familyById, materialById, sectionById);
     const lines = wrapLabelLine(text);
     const maxLineLength = Math.max(...lines.map((line) => line.length));
     const halfWidth = Math.max(24, maxLineLength * 3.3);

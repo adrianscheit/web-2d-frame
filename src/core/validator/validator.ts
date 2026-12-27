@@ -8,6 +8,7 @@
 import type { Project } from "../model/types.ts";
 import { mergeMaterials } from "../materials/library.ts";
 import { mergeSectionTypes } from "../sections/library.ts";
+import { findFamilyConflict } from "../model/families.ts";
 
 export type IssueSeverity = "error" | "warning";
 
@@ -33,6 +34,42 @@ export function validateProject(project: Project): ValidationReport {
   const nodeById = new Map(project.nodes.map((n) => [n.id, n]));
   const materialIds = new Set(mergeMaterials(project.materials).map((m) => m.id));
   const sectionIds = new Set(mergeSectionTypes(project.sectionTypes).map((s) => s.id));
+  const familyById = new Map(project.families.map((f) => [f.id, f] as const));
+
+  // --- families ------------------------------------------------------------
+  const seenFamilies = new Set<string>();
+  for (const family of project.families) {
+    if (seenFamilies.has(family.id)) {
+      add({
+        severity: "error",
+        code: "duplicate-family",
+        message: `Duplicate family id ${family.id}`,
+      });
+    }
+    seenFamilies.add(family.id);
+    const conflict = findFamilyConflict(project.families, family, family.id);
+    if (conflict) {
+      add({
+        severity: "error",
+        code: "family-identity-conflict",
+        message: `Family ${family.id} conflicts with family ${conflict.id}: family names and unnamed material/section pairs must be unique`,
+      });
+    }
+    if (!materialIds.has(family.materialId)) {
+      add({
+        severity: "error",
+        code: "family-missing-material",
+        message: `Family ${family.id} references unknown material ${family.materialId}`,
+      });
+    }
+    if (!sectionIds.has(family.sectionTypeId)) {
+      add({
+        severity: "error",
+        code: "family-missing-section",
+        message: `Family ${family.id} references unknown section ${family.sectionTypeId}`,
+      });
+    }
+  }
 
   // --- duplicate ids -------------------------------------------------------
   const seenNodes = new Set<string>();
@@ -77,19 +114,11 @@ export function validateProject(project: Project): ValidationReport {
         memberId: member.id,
       });
     }
-    if (!materialIds.has(member.materialId)) {
+    if (!familyById.has(member.familyId)) {
       add({
         severity: "error",
-        code: "member-missing-material",
-        message: `Member ${member.id} references unknown material ${member.materialId}`,
-        memberId: member.id,
-      });
-    }
-    if (!sectionIds.has(member.sectionTypeId)) {
-      add({
-        severity: "error",
-        code: "member-missing-section",
-        message: `Member ${member.id} references unknown section ${member.sectionTypeId}`,
+        code: "member-missing-family",
+        message: `Member ${member.id} references unknown family ${member.familyId}`,
         memberId: member.id,
       });
     }

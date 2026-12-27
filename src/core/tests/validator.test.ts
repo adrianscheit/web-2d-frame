@@ -45,13 +45,40 @@ describe("validateProject", () => {
     expect(report.errors.some((e) => e.code === "unsupported-island")).toBe(true);
   });
 
-  test("flags missing material and section references", () => {
+  test("flags missing family and family material/section references", () => {
     const p = simplySupportedBeam(4);
-    p.members[0]!.materialId = "missing-material";
-    p.members[0]!.sectionTypeId = "missing-section";
-    const report = validateProject(p);
-    expect(report.errors.some((e) => e.code === "member-missing-material")).toBe(true);
-    expect(report.errors.some((e) => e.code === "member-missing-section")).toBe(true);
+    p.members[0]!.familyId = "missing-family";
+    let report = validateProject(p);
+    expect(report.errors.some((e) => e.code === "member-missing-family")).toBe(true);
+
+    p.members[0]!.familyId = p.families[0]!.id;
+    p.families[0]!.materialId = "missing-material";
+    p.families[0]!.sectionTypeId = "missing-section";
+    report = validateProject(p);
+    expect(report.errors.some((e) => e.code === "family-missing-material")).toBe(true);
+    expect(report.errors.some((e) => e.code === "family-missing-section")).toBe(true);
+  });
+
+  test("flags duplicate family ids and identity conflicts", () => {
+    const dup = simplySupportedBeam(4);
+    dup.families.push({ ...dup.families[0]! });
+    expect(validateProject(dup).errors.some((e) => e.code === "duplicate-family")).toBe(true);
+
+    // Same unnamed material + section with another id is an identity conflict.
+    const p = simplySupportedBeam(4);
+    p.families.push({ ...p.families[0]!, id: "family-2", color: "#1d4ed8" });
+    let report = validateProject(p);
+    expect(report.errors.some((e) => e.code === "family-identity-conflict")).toBe(true);
+
+    // Same material + section is allowed when each family has a unique name.
+    const q = simplySupportedBeam(4);
+    const base = q.families[0]!;
+    q.families = [
+      { ...base, id: "f-top", name: "Top chord", color: "#1d4ed8" },
+      { ...base, id: "f-bottom", name: "Bottom chord", color: "#047857" },
+    ];
+    report = validateProject(q);
+    expect(report.errors.some((e) => e.code === "family-identity-conflict")).toBe(false);
   });
 
   test("flags zero-length members", () => {

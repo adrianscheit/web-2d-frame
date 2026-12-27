@@ -94,14 +94,22 @@ describe("schema", () => {
     expect(() => parseProject(p)).toThrow(ProjectValidationError);
   });
 
-  test("migrates schema v1 sections without the removed families concept", () => {
+  test("parses families and ignores unknown legacy section fields", () => {
     const parsed = parseProject({
       schemaVersion: 1,
-      families: [{ id: "family-HEA", name: "HEA", shape: "I" }],
+      families: [
+        {
+          id: "family-1",
+          materialId: "steel-S235",
+          sectionTypeId: "HEA200",
+          color: "#1e293b",
+        },
+        { id: "family-2", materialId: "steel-S355", sectionTypeId: "HEB300", color: "#1d4ed8", name: " Top chord " },
+      ],
       sectionTypes: [
         {
           id: "HEA200",
-          familyId: "family-HEA",
+          familyId: "legacy-family-id",
           name: "HEA 200",
           A: 5.38e-3,
           Iz: 3.692e-5,
@@ -110,8 +118,30 @@ describe("schema", () => {
         },
       ],
     });
-    expect((parsed as unknown as { families?: unknown }).families).toBeUndefined();
+    expect(parsed.families).toHaveLength(2);
+    expect(parsed.families[1]).toEqual({
+      id: "family-2",
+      materialId: "steel-S355",
+      sectionTypeId: "HEB300",
+      color: "#1d4ed8",
+      name: "Top chord",
+    });
     expect(parsed.sectionTypes[0]?.shape).toBe("I");
+  });
+
+  test("rejects families with an unknown colour", () => {
+    expect(() =>
+      parseProject({
+        families: [
+          {
+            id: "family-1",
+            materialId: "steel-S235",
+            sectionTypeId: "HEA200",
+            color: "#ffffff",
+          },
+        ],
+      }),
+    ).toThrow(ProjectValidationError);
   });
 
   test("migrates legacy member load distribution names", () => {
@@ -119,8 +149,7 @@ describe("schema", () => {
       id,
       nodeI: "N1",
       nodeJ: "N2",
-      materialId: "steel-S235",
-      sectionTypeId: "HEA200",
+      familyId: "family-1",
       load: { q: 1000, angle: -90, distribution },
     });
     const parsed = parseProject({
@@ -151,8 +180,7 @@ describe("schema", () => {
           id: "M1",
           nodeI: "N1",
           nodeJ: "N2",
-          materialId: "steel-S235",
-          sectionTypeId: "HEA200",
+          familyId: "family-1",
           load: { q: 500, angle: -90, distribution: "uniform" },
         },
       ],

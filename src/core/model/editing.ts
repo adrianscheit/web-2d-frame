@@ -5,6 +5,7 @@
  * connecting mid-span, orphan-node cleanup, and rigid connection groups.
  */
 import type {
+  Family,
   Material,
   Member,
   MemberLoad,
@@ -17,6 +18,7 @@ import { DEFAULT_LOAD_ANGLE_DEG } from "./types.ts";
 import { angleToDirection } from "./angles.ts";
 import { findMaterial } from "../materials/library.ts";
 import { findSectionType } from "../sections/library.ts";
+import { findFamilyConflict, normalizeFamilyName } from "./families.ts";
 
 export interface Point {
   x: number;
@@ -181,8 +183,7 @@ export function splitMember(project: Project, memberId: string, point: Point): N
     id: nextId("M", project.members.map((m) => m.id)),
     nodeI: newNode.id,
     nodeJ: member.nodeJ,
-    materialId: member.materialId,
-    sectionTypeId: member.sectionTypeId,
+    familyId: member.familyId,
   };
   project.members.push(newMember);
 
@@ -237,8 +238,7 @@ export function addMemberBetween(
   project: Project,
   a: Point,
   b: Point,
-  materialId: string,
-  sectionTypeId: string,
+  familyId: string,
   tolerance: number,
 ): Member | null {
   const nodeA = ensureNodeAt(project, a, tolerance);
@@ -256,8 +256,7 @@ export function addMemberBetween(
     id: nextId("M", project.members.map((m) => m.id)),
     nodeI: nodeA.id,
     nodeJ: nodeB.id,
-    materialId,
-    sectionTypeId,
+    familyId,
   };
   project.members.push(member);
   attachMemberToNodeGroups(project, nodeA.id, member.id);
@@ -345,7 +344,7 @@ export function removeNode(project: Project, nodeId: string): void {
     for (let j = i + 1; j < attached.length; j++) {
       const m2 = attached[j]!;
       if (used.has(m2.id)) continue;
-      if (m1.materialId !== m2.materialId || m1.sectionTypeId !== m2.sectionTypeId) continue;
+      if (m1.familyId !== m2.familyId) continue;
       const otherId2 = m2.nodeI === nodeId ? m2.nodeJ : m2.nodeI;
       if (otherId1 === otherId2) continue;
       const n2 = project.nodes.find((n) => n.id === otherId2);
@@ -376,8 +375,7 @@ export function removeNode(project: Project, nodeId: string): void {
       id: newId,
       nodeI: n1.id,
       nodeJ: n2.id,
-      materialId: m1.materialId,
-      sectionTypeId: m1.sectionTypeId,
+      familyId: m1.familyId,
       ...(preservedLoad ? { load: { ...preservedLoad } } : {}),
     });
     removedIds.add(m1.id);
@@ -883,14 +881,45 @@ export function sectionOrigin(section: SectionType): LibraryOrigin {
   return sectionsEqual(section, builtin) ? "builtin" : "customized";
 }
 
-/** Material ids referenced by at least one member. */
-export function usedMaterialIds(project: Pick<Project, "members">): Set<string> {
-  return new Set(project.members.map((m) => m.materialId));
+/** Family ids referenced by at least one member. */
+export function usedFamilyIds(project: Pick<Project, "members">): Set<string> {
+  return new Set(project.members.map((m) => m.familyId));
 }
 
-/** Section type ids referenced by at least one member. */
-export function usedSectionTypeIds(project: Pick<Project, "members">): Set<string> {
-  return new Set(project.members.map((m) => m.sectionTypeId));
+/** Material ids referenced by families used by at least one member. */
+export function usedMaterialIds(
+  project: Pick<Project, "members" | "families">,
+): Set<string> {
+  const usedFamilies = usedFamilyIds(project);
+  return new Set(
+    project.families
+      .filter((family) => usedFamilies.has(family.id))
+      .map((family) => family.materialId),
+  );
+}
+
+/** Section type ids referenced by families used by at least one member. */
+export function usedSectionTypeIds(
+  project: Pick<Project, "members" | "families">,
+): Set<string> {
+  const usedFamilies = usedFamilyIds(project);
+  return new Set(
+    project.families
+      .filter((family) => usedFamilies.has(family.id))
+      .map((family) => family.sectionTypeId),
+  );
+}
+
+/**
+ * Delete a family. Members using it are removed as well (with the usual orphan
+ * node cleanup), so no dangling family references remain.
+ */
+export function removeFamily(project: Project, familyId: string): void {
+  const memberIds = project.members
+    .filter((member) => member.familyId === familyId)
+    .map((member) => member.id);
+  for (const memberId of memberIds) removeMember(project, memberId);
+  project.families = project.families.filter((family) => family.id !== familyId);
 }
 
 function cloneMaterial(material: Material): Material {
@@ -900,10 +929,34 @@ function cloneMaterial(material: Material): Material {
 function cloneSection(section: SectionType): SectionType {
   return { ...section, dimensions: { ...section.dimensions } };
 }
+
+function cloneFamily(family: Family): Family {
+  const copy: Family = {
+    id: family.id,
+    materialId: family.materialId,
+    sectionTypeId: family.sectionTypeId,
+    color: family.color,
+  };
+  const name = normalizeFamilyName(family.name);
+  if (name.length > 0) copy.name = name;
+  return copy;
+}
+
+function familiesEqual(a: Family, b: Family): boolean {
+  return (
+    a.id === b.id &&
+    a.materialId === b.materialId &&
+    a.sectionTypeId === b.sectionTypeId &&
+    a.color === b.color &&
+    normalizeFamilyName(a.name) === normalizeFamilyName(b.name)
+  );
+}
+
 /** Project-defined library entries (custom or customized) imported from a file. */
 export interface ImportedLibrary {
   materials: Material[];
   sectionTypes: SectionType[];
+  families: Family[];
 }
 
 export interface LibraryMergeResult {
@@ -911,6 +964,8 @@ export interface LibraryMergeResult {
   updatedMaterials: number;
   addedSections: number;
   updatedSections: number;
+  addedFamilies: number;
+  updatedFamilies: number;
 }
 
 /**
@@ -918,7 +973,7 @@ export interface LibraryMergeResult {
  * built-in copies are skipped because every project already has the base library.
  */
 export function extractProjectLibrary(
-  source: Pick<Project, "materials" | "sectionTypes">,
+  source: Pick<Project, "materials" | "sectionTypes" | "families">,
 ): ImportedLibrary {
   return {
     materials: source.materials
@@ -927,12 +982,13 @@ export function extractProjectLibrary(
     sectionTypes: source.sectionTypes
       .filter((s) => sectionOrigin(s) !== "builtin")
       .map(cloneSection),
+    families: source.families.map(cloneFamily),
   };
 }
 
 /** Count imported entries that would replace a differently defined project entry. */
 export function countLibraryConflicts(
-  target: Pick<Project, "materials" | "sectionTypes">,
+  target: Pick<Project, "materials" | "sectionTypes" | "families">,
   library: ImportedLibrary,
 ): number {
   let count = 0;
@@ -944,6 +1000,15 @@ export function countLibraryConflicts(
     const existing = target.sectionTypes.find((s) => s.id === section.id);
     if (existing && !sectionsEqual(existing, section)) count++;
   }
+  for (const family of library.families) {
+    const byId = target.families.find((item) => item.id === family.id);
+    if (byId) {
+      if (!familiesEqual(byId, family)) count++;
+      continue;
+    }
+    const conflict = findFamilyConflict(target.families, family);
+    if (conflict && !familiesEqual(conflict, family)) count++;
+  }
   return count;
 }
 
@@ -954,6 +1019,8 @@ export function mergeProjectLibrary(target: Project, library: ImportedLibrary): 
     updatedMaterials: 0,
     addedSections: 0,
     updatedSections: 0,
+    addedFamilies: 0,
+    updatedFamilies: 0,
   };
   for (const material of library.materials) {
     const incoming = cloneMaterial(material);
@@ -977,6 +1044,29 @@ export function mergeProjectLibrary(target: Project, library: ImportedLibrary): 
       result.updatedSections++;
     }
   }
+  for (const family of library.families) {
+    const incoming = cloneFamily(family);
+    const byIdIndex = target.families.findIndex((item) => item.id === incoming.id);
+    if (byIdIndex >= 0) {
+      if (!familiesEqual(target.families[byIdIndex]!, incoming)) {
+        target.families[byIdIndex] = incoming;
+        result.updatedFamilies++;
+      }
+      continue;
+    }
+    // A family with the same identity but another id: keep the existing family
+    // (and its id) and just sync the colour if it differs.
+    const identity = findFamilyConflict(target.families, incoming);
+    if (identity) {
+      if (identity.color !== incoming.color) {
+        identity.color = incoming.color;
+        result.updatedFamilies++;
+      }
+      continue;
+    }
+    target.families.push(incoming);
+    result.addedFamilies++;
+  }
   return result;
 }
 
@@ -988,8 +1078,8 @@ export function mergeProjectLibrary(target: Project, library: ImportedLibrary): 
  * - drop unused, unmodified built-in copies.
  */
 export function embedUsedLibrary(project: Project): void {
-  const usedMaterials = usedMaterialIds(project);
-  const usedSections = usedSectionTypeIds(project);
+  const usedMaterials = new Set(project.families.map((family) => family.materialId));
+  const usedSections = new Set(project.families.map((family) => family.sectionTypeId));
 
   project.materials = project.materials.filter(
     (m) => usedMaterials.has(m.id) || materialOrigin(m) !== "builtin",

@@ -1,46 +1,42 @@
 /**
- * Materials and sections takeoff (quantities).
+ * Families and materials takeoff (quantities).
  *
  * Pure, UI-free calculation: sums member lengths (SI: m) and masses
- * (density kg/m³ × area m² × length m, SI: kg) grouped by section type and
+ * (density kg/m³ × area m² × length m, SI: kg) grouped per family and per
  * material. Display-unit conversion happens only in the UI layer.
  */
 import type { Project } from "./types.ts";
 import { mergeMaterials } from "../materials/library.ts";
 import { mergeSectionTypes } from "../sections/library.ts";
+import { familyLabel } from "./families.ts";
 
-export interface QuantityRow {
-  sectionTypeId: string;
-  sectionName: string;
+export interface FamilyQuantityRow {
+  familyId: string;
+  /** Optional custom family name (undefined for the unnamed default family). */
+  customName?: string;
+  /** Family label: custom name (when present) plus material and section. */
+  familyLabel: string;
+  /** Dark display colour of the family. */
+  color: string;
   materialId: string;
   materialName: string;
-  /** Number of members using this section + material combination. */
+  sectionTypeId: string;
+  sectionName: string;
+  /** Number of members using this family. */
   memberCount: number;
   /** Summed member length, SI: m */
   totalLength: number;
   /**
-   * Summed mass, SI: kg. `null` when the material or section definition is
-   * missing from both the built-in and project libraries.
+   * Summed mass, SI: kg. `null` when the family, its material or its section
+   * definition is missing from both the built-in and project libraries.
    */
   totalMass: number | null;
-}
-
-export interface SectionQuantitySummary {
-  sectionTypeId: string;
-  sectionName: string;
-  memberCount: number;
-  /** Summed member length for this section, SI: m */
-  totalLength: number;
-  /** Summed mass for this section, SI: kg (`null` if any row is unknown). */
-  totalMass: number | null;
-  /** One row per material used with this section, sorted by material name. */
-  rows: QuantityRow[];
 }
 
 export interface MaterialQuantitySummary {
   materialId: string;
   materialName: string;
-  /** Number of members using this material (across all sections). */
+  /** Number of members using this material (across all families). */
   memberCount: number;
   /**
    * Summed mass, SI: kg. `null` when the material or any section used by its
@@ -50,15 +46,15 @@ export interface MaterialQuantitySummary {
 }
 
 export interface QuantitySummary {
-  /** Sections sorted by name, each with materials sorted by name. */
-  sections: SectionQuantitySummary[];
+  /** Families sorted by label. */
+  families: FamilyQuantityRow[];
   /** Materials sorted by name (member count + total mass only). */
   materials: MaterialQuantitySummary[];
   /** Total member count across the project. */
   memberCount: number;
   /** Total member length, SI: m */
   totalLength: number;
-  /** Total mass, SI: kg (`null` if any section row is unknown). */
+  /** Total mass, SI: kg (`null` if any family row is unknown). */
   totalMass: number | null;
 }
 
@@ -66,11 +62,12 @@ export function computeQuantitySummary(project: Project): QuantitySummary {
   const materials = new Map(mergeMaterials(project.materials).map((m) => [m.id, m]));
   const sections = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s]));
   const nodes = new Map(project.nodes.map((n) => [n.id, n]));
+  const families = new Map(project.families.map((f) => [f.id, f]));
 
-  const sectionAccumulators = new Map<string, SectionQuantitySummary>();
-  const rowAccumulators = new Map<string, Map<string, QuantityRow>>();
-  // A row's mass is `null` when any of its members has a missing material/section.
-  const rowMassKnown = new Map<string, Map<string, boolean>>();
+  const familyAccumulators = new Map<
+    string,
+    { row: FamilyQuantityRow; massKnown: boolean }
+  >();
   const materialAccumulators = new Map<
     string,
     { summary: MaterialQuantitySummary; massKnown: boolean }
@@ -82,100 +79,72 @@ export function computeQuantitySummary(project: Project): QuantitySummary {
     const nodeI = nodes.get(member.nodeI);
     const nodeJ = nodes.get(member.nodeJ);
     const length = nodeI && nodeJ ? Math.hypot(nodeJ.x - nodeI.x, nodeJ.y - nodeI.y) : 0;
-    const section = sections.get(member.sectionTypeId);
-    const material = materials.get(member.materialId);
+    const family = families.get(member.familyId);
+    const material = family ? materials.get(family.materialId) : undefined;
+    const section = family ? sections.get(family.sectionTypeId) : undefined;
+    const materialKey = family?.materialId ?? member.familyId;
+    const materialName = material?.name ?? materialKey;
+    const sectionName = section?.name ?? family?.sectionTypeId ?? "Unknown section";
     const mass = material && section ? material.density * section.A * length : null;
 
-    let sectionSummary = sectionAccumulators.get(member.sectionTypeId);
-    if (!sectionSummary) {
-      sectionSummary = {
-        sectionTypeId: member.sectionTypeId,
-        sectionName: section?.name ?? member.sectionTypeId,
-        memberCount: 0,
-        totalLength: 0,
-        totalMass: null,
-        rows: [],
+    let familyAcc = familyAccumulators.get(member.familyId);
+    if (!familyAcc) {
+      familyAcc = {
+        row: {
+          familyId: member.familyId,
+          ...(family?.name ? { customName: family.name } : {}),
+          familyLabel: family
+            ? familyLabel(family, materialName, sectionName)
+            : `Unknown family (${member.familyId})`,
+          color: family?.color ?? "#1e293b",
+          materialId: family?.materialId ?? "",
+          materialName,
+          sectionTypeId: family?.sectionTypeId ?? "",
+          sectionName,
+          memberCount: 0,
+          totalLength: 0,
+          totalMass: null,
+        },
+        massKnown: true,
       };
-      sectionAccumulators.set(member.sectionTypeId, sectionSummary);
-      rowAccumulators.set(member.sectionTypeId, new Map());
-      rowMassKnown.set(member.sectionTypeId, new Map());
+      familyAccumulators.set(member.familyId, familyAcc);
     }
-    sectionSummary.memberCount += 1;
-    sectionSummary.totalLength += length;
+    familyAcc.row.memberCount += 1;
+    familyAcc.row.totalLength += length;
+    if (mass === null) familyAcc.massKnown = false;
+    else familyAcc.row.totalMass = (familyAcc.row.totalMass ?? 0) + mass;
 
-    const rows = rowAccumulators.get(member.sectionTypeId)!;
-    const massKnown = rowMassKnown.get(member.sectionTypeId)!;
-    let row = rows.get(member.materialId);
-    if (!row) {
-      row = {
-        sectionTypeId: member.sectionTypeId,
-        sectionName: sectionSummary.sectionName,
-        materialId: member.materialId,
-        materialName: material?.name ?? member.materialId,
-        memberCount: 0,
-        totalLength: 0,
-        totalMass: null,
-      };
-      rows.set(member.materialId, row);
-      massKnown.set(member.materialId, true);
-    }
-    row.memberCount += 1;
-    row.totalLength += length;
-    if (mass === null) {
-      massKnown.set(member.materialId, false);
-    } else if (row.totalMass !== null) {
-      row.totalMass += mass;
-    } else if (massKnown.get(member.materialId)) {
-      // First known mass for this row.
-      row.totalMass = mass;
-    }
-
-    let materialAcc = materialAccumulators.get(member.materialId);
+    let materialAcc = materialAccumulators.get(materialKey);
     if (!materialAcc) {
       materialAcc = {
         summary: {
-          materialId: member.materialId,
-          materialName: material?.name ?? member.materialId,
+          materialId: materialKey,
+          materialName,
           memberCount: 0,
           totalMass: null,
         },
         massKnown: true,
       };
-      materialAccumulators.set(member.materialId, materialAcc);
+      materialAccumulators.set(materialKey, materialAcc);
     }
     materialAcc.summary.memberCount += 1;
-    if (mass === null) {
-      materialAcc.massKnown = false;
-    } else {
-      materialAcc.summary.totalMass = (materialAcc.summary.totalMass ?? 0) + mass;
-    }
+    if (mass === null) materialAcc.massKnown = false;
+    else materialAcc.summary.totalMass = (materialAcc.summary.totalMass ?? 0) + mass;
   }
+
+  const resultFamilies = [...familyAccumulators.values()]
+    .map(({ row, massKnown }) => ({
+      ...row,
+      totalMass: massKnown ? row.totalMass : null,
+    }))
+    .sort((a, b) => a.familyLabel.localeCompare(b.familyLabel));
 
   let totalLength = 0;
   let totalMass: number | null = 0;
-  const resultSections: SectionQuantitySummary[] = [];
-
-  for (const sectionSummary of sectionAccumulators.values()) {
-    const rows = [...rowAccumulators.get(sectionSummary.sectionTypeId)!.values()].sort((a, b) =>
-      a.materialName.localeCompare(b.materialName),
-    );
-    const massKnown = rowMassKnown.get(sectionSummary.sectionTypeId)!;
-    for (const row of rows) {
-      if (!massKnown.get(row.materialId)) row.totalMass = null;
-    }
-    let sectionMass: number | null = 0;
-    for (const row of rows) {
-      sectionMass =
-        sectionMass === null || row.totalMass === null ? null : sectionMass + row.totalMass;
-    }
-    sectionSummary.rows = rows;
-    sectionSummary.totalMass = sectionMass;
-    resultSections.push(sectionSummary);
-    totalLength += sectionSummary.totalLength;
-    totalMass = totalMass === null || sectionMass === null ? null : totalMass + sectionMass;
+  for (const row of resultFamilies) {
+    totalLength += row.totalLength;
+    totalMass = totalMass === null || row.totalMass === null ? null : totalMass + row.totalMass;
   }
-
-  resultSections.sort((a, b) => a.sectionName.localeCompare(b.sectionName));
 
   const materialsResult = [...materialAccumulators.values()]
     .map(({ summary, massKnown }) => ({
@@ -185,7 +154,7 @@ export function computeQuantitySummary(project: Project): QuantitySummary {
     .sort((a, b) => a.materialName.localeCompare(b.materialName));
 
   return {
-    sections: resultSections,
+    families: resultFamilies,
     materials: materialsResult,
     memberCount,
     totalLength,

@@ -12,6 +12,7 @@ export type NodeId = string;
 export type MemberId = string;
 export type MaterialId = string;
 export type SectionTypeId = string;
+export type FamilyId = string;
 
 export type SupportKind = "pin" | "roller" | "fixed";
 
@@ -116,12 +117,25 @@ export interface SectionType {
   dimensions: Record<string, number>;
 }
 
+/**
+ * A member family couples a material, a section type and a dark display colour.
+ * The optional custom name distinguishes families sharing material + section.
+ */
+export interface Family {
+  id: FamilyId;
+  materialId: MaterialId;
+  sectionTypeId: SectionTypeId;
+  /** Dark hex colour from the limited family palette (see `families.ts`). */
+  color: string;
+  /** Optional custom name (unique across the project when present). */
+  name?: string;
+}
+
 export interface Member {
   id: MemberId;
   nodeI: NodeId;
   nodeJ: NodeId;
-  materialId: MaterialId;
-  sectionTypeId: SectionTypeId;
+  familyId: FamilyId;
   /** Distributed load attached to this member (absent = no load). */
   load?: MemberLoad;
 }
@@ -171,6 +185,8 @@ export interface Project {
   options: ProjectOptions;
   nodes: Node[];
   members: Member[];
+  /** Member families defined or used in this project. */
+  families: Family[];
   materials: Material[];
   sectionTypes: SectionType[];
   /** Optional embedded solver results (present in `*_solved_*.json` files). */

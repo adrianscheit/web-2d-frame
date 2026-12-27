@@ -5,6 +5,8 @@
  */
 import { createEmptyProject } from "../core/schema/schema.ts";
 import type { Project } from "../core/model/types.ts";
+import { nextId } from "../core/model/editing.ts";
+import { nextFamilyColor } from "../core/model/families.ts";
 
 export interface ExampleProject {
   id: string;
@@ -14,8 +16,44 @@ export interface ExampleProject {
   create(): Project;
 }
 
+/** Start an example project with no pre-seeded default family. */
+function freshExample(name: string): Project {
+  const p = createEmptyProject(name);
+  p.families = [];
+  return p;
+}
+
+/** Reuse or create a family for the example project. */
+function ensureFamily(
+  project: Project,
+  materialId: string,
+  sectionTypeId: string,
+  name?: string,
+): string {
+  const existing = project.families.find((family) =>
+    name
+      ? family.name === name &&
+        family.materialId === materialId &&
+        family.sectionTypeId === sectionTypeId
+      : !family.name &&
+        family.materialId === materialId &&
+        family.sectionTypeId === sectionTypeId,
+  );
+  if (existing) return existing.id;
+  const family = {
+    id: nextId("family-", project.families.map((item) => item.id)),
+    materialId,
+    sectionTypeId,
+    color: nextFamilyColor(project.families),
+    ...(name ? { name } : {}),
+  };
+  project.families.push(family);
+  return family.id;
+}
+
 function simplySupportedBeam(): Project {
-  const p = createEmptyProject("Simply supported beam");
+  const p = freshExample("Simply supported beam");
+  const familyId = ensureFamily(p, "steel-S235", "HEA200");
   p.nodes = [
     { id: "N1", x: 0, y: 0, support: "pin" },
     { id: "N2", x: 4, y: 0, support: "roller" },
@@ -25,8 +63,7 @@ function simplySupportedBeam(): Project {
       id: "M1",
       nodeI: "N1",
       nodeJ: "N2",
-      materialId: "steel-S235",
-      sectionTypeId: "HEA200",
+      familyId,
       load: { q: 10000, angle: -90, distribution: "uniform" },
     },
   ];
@@ -34,19 +71,19 @@ function simplySupportedBeam(): Project {
 }
 
 function cantileverBeam(): Project {
-  const p = createEmptyProject("Cantilever beam");
+  const p = freshExample("Cantilever beam");
+  const familyId = ensureFamily(p, "steel-S355", "IPE200");
   p.nodes = [
     { id: "N1", x: 0, y: 0, support: "fixed" },
     { id: "N2", x: 3, y: 0, load: { fx: 0, fy: -5000, mz: 0 } },
   ];
-  p.members = [
-    { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S355", sectionTypeId: "IPE200" },
-  ];
+  p.members = [{ id: "M1", nodeI: "N1", nodeJ: "N2", familyId }];
   return p;
 }
 
 function portalFrame(): Project {
-  const p = createEmptyProject("Portal frame");
+  const p = freshExample("Portal frame");
+  const familyId = ensureFamily(p, "steel-S235", "HEA240");
   p.nodes = [
     { id: "N1", x: 0, y: 0, support: "pin" },
     { id: "N2", x: 0, y: 3, load: { fx: 10000, fy: 0, mz: 0 } },
@@ -54,16 +91,15 @@ function portalFrame(): Project {
     { id: "N4", x: 6, y: 0, support: "pin" },
   ];
   p.members = [
-    { id: "M1", nodeI: "N1", nodeJ: "N2", materialId: "steel-S235", sectionTypeId: "HEA240" },
+    { id: "M1", nodeI: "N1", nodeJ: "N2", familyId },
     {
       id: "M2",
       nodeI: "N2",
       nodeJ: "N3",
-      materialId: "steel-S235",
-      sectionTypeId: "HEA240",
+      familyId,
       load: { q: 5000, angle: -90, distribution: "uniform" },
     },
-    { id: "M3", nodeI: "N3", nodeJ: "N4", materialId: "steel-S235", sectionTypeId: "HEA240" },
+    { id: "M3", nodeI: "N3", nodeJ: "N4", familyId },
   ];
   return p;
 }
@@ -77,23 +113,25 @@ function portalFrame(): Project {
  * three lines together.
  *
  * 20 panels give 59 nodes and 134 members. All members use S355 steel; the top
- * and bottom chords use the largest section (HEB300), the road uses the medium
- * section (HEB200), the verticals use HEA100 and the diagonals use a hollow
- * RHS100x100x5 section.
+ * and bottom chords use the largest section (HEB300) as two separate named
+ * families (different colours), the road uses the medium section (HEB200), the
+ * verticals use HEA100 and the diagonals use a hollow RHS100x100x5 section.
  *
  * The road carries an 8 kN/m downward load, and midspan point loads on the top
  * and bottom chords model mounted equipment and hanging installations.
  */
 function steelTrussBridge(): Project {
-  const p = createEmptyProject("Steel truss bridge");
+  const p = freshExample("Steel truss bridge");
 
   const panels = 20;
   const panelWidth = 2; // m → 40 m span
-  const materialId = "steel-S355";
-  const chordSection = "HEB300";
-  const roadSection = "HEB200";
-  const verticalSection = "HEA100";
-  const diagonalSection = "RHS100x100x5";
+  // Top and bottom chords share material and section, but are distinct families
+  // (distinguished by their unique custom names and colours).
+  const topChordFamily = ensureFamily(p, "steel-S355", "HEB300", "Top chord");
+  const bottomChordFamily = ensureFamily(p, "steel-S355", "HEB300", "Bottom chord");
+  const roadFamily = ensureFamily(p, "steel-S355", "HEB200");
+  const verticalFamily = ensureFamily(p, "steel-S355", "HEA100");
+  const diagonalFamily = ensureFamily(p, "steel-S355", "RHS100x100x5");
 
   // Moderately reduced loads so the indicative checks (stress and L/250
   // deflection) pass comfortably: a light deck load plus midspan point loads
@@ -122,8 +160,8 @@ function steelTrussBridge(): Project {
     p.nodes.push({ id: `B${i}`, x, y: -archY(i, bottomHeight) });
   }
 
-  const addMember = (id: string, nodeI: string, nodeJ: string, sectionTypeId: string) => {
-    p.members.push({ id, nodeI, nodeJ, materialId, sectionTypeId });
+  const addMember = (id: string, nodeI: string, nodeJ: string, familyId: string) => {
+    p.members.push({ id, nodeI, nodeJ, familyId });
   };
 
   // Three continuous lines from S0 to S20: curved top chord, flat road and
@@ -135,26 +173,26 @@ function steelTrussBridge(): Project {
     const roadJ = i + 1 === panels ? `S${panels}` : `R${i + 1}`;
     const bottomI = i === 0 ? "S0" : `B${i}`;
     const bottomJ = i + 1 === panels ? `S${panels}` : `B${i + 1}`;
-    addMember(`MT${i}`, topI, topJ, chordSection);
-    addMember(`MR${i}`, roadI, roadJ, roadSection);
-    addMember(`MB${i}`, bottomI, bottomJ, chordSection);
+    addMember(`MT${i}`, topI, topJ, topChordFamily);
+    addMember(`MR${i}`, roadI, roadJ, roadFamily);
+    addMember(`MB${i}`, bottomI, bottomJ, bottomChordFamily);
   }
 
   // Verticals connect the top chord to the road and the road to the bottom.
   for (let i = 1; i < panels; i++) {
-    addMember(`VT${i}`, `T${i}`, `R${i}`, verticalSection);
-    addMember(`VB${i}`, `R${i}`, `B${i}`, verticalSection);
+    addMember(`VT${i}`, `T${i}`, `R${i}`, verticalFamily);
+    addMember(`VB${i}`, `R${i}`, `B${i}`, verticalFamily);
   }
 
   // Alternating diagonals triangulate the interior panels above and below the
   // road.
   for (let i = 1; i < panels - 1; i++) {
     if (i % 2 === 1) {
-      addMember(`DT${i}`, `T${i}`, `R${i + 1}`, diagonalSection);
-      addMember(`DB${i}`, `R${i}`, `B${i + 1}`, diagonalSection);
+      addMember(`DT${i}`, `T${i}`, `R${i + 1}`, diagonalFamily);
+      addMember(`DB${i}`, `R${i}`, `B${i + 1}`, diagonalFamily);
     } else {
-      addMember(`DT${i}`, `R${i}`, `T${i + 1}`, diagonalSection);
-      addMember(`DB${i}`, `B${i}`, `R${i + 1}`, diagonalSection);
+      addMember(`DT${i}`, `R${i}`, `T${i + 1}`, diagonalFamily);
+      addMember(`DB${i}`, `B${i}`, `R${i + 1}`, diagonalFamily);
     }
   }
 

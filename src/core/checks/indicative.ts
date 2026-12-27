@@ -64,10 +64,13 @@ export function computeIndicativeChecks(project: Project, result: SolverResult):
   const sections = new Map(mergeSectionTypes(project.sectionTypes).map((s) => [s.id, s]));
   const memberResultById = new Map(result.members.map((m) => [m.memberId, m]));
 
+  const families = new Map(project.families.map((f) => [f.id, f] as const));
+
   const checks: MemberCheck[] = [];
   for (const member of project.members) {
-    const material = materials.get(member.materialId);
-    const section = sections.get(member.sectionTypeId);
+    const family = families.get(member.familyId);
+    const material = family ? materials.get(family.materialId) : undefined;
+    const section = family ? sections.get(family.sectionTypeId) : undefined;
     const mr = memberResultById.get(member.id);
     if (!material || !section || !mr) continue;
 

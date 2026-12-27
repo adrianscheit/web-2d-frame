@@ -1,4 +1,4 @@
-/** Read-only "Materials & Sections" takeoff dialog (total lengths and masses). */
+/** Read-only "Families & Materials" takeoff dialog (total lengths and masses). */
 import type { Project } from "../core/model/types.ts";
 import { computeQuantitySummary } from "../core/model/quantities.ts";
 import { el } from "./dom.ts";
@@ -9,7 +9,7 @@ function headCell(text: string): HTMLElement {
   return el("th", { class: "takeoff-table__head", text });
 }
 
-/** Open the Materials and Sections summary (lengths + masses per section/material). */
+/** Open the Families and Materials summary (lengths + masses per family/material). */
 export function openQuantitiesDialog(host: ModalHost, project: Project): void {
   const summary = computeQuantitySummary(project);
   const lengthUnit = project.options.units.lengthUnit;
@@ -20,85 +20,77 @@ export function openQuantitiesDialog(host: ModalHost, project: Project): void {
   content.append(
     el("p", {
       class: "modal__text",
-      text: "Total member lengths and masses (density × area × length). Lengths use the project display unit; masses are shown in kg.",
+      text: "Total member lengths and masses (density × area × length) grouped per family and per material. Lengths use the project display unit; masses are shown in kg.",
     }),
   );
 
-  if (summary.sections.length === 0) {
+  if (summary.families.length === 0) {
     content.append(
       el("p", {
         class: "modal__text",
-        text: "No members in the project yet — draw members to see the materials and sections summary.",
+        text: "No members in the project yet — draw members to see the families and materials summary.",
       }),
     );
   } else {
-    // --- by section and material ---
-    const sectionHead = el(
+    // --- per family ---
+    const familyHead = el(
       "tr",
       {},
-      headCell("Section"),
+      headCell("Family"),
       headCell("Material"),
+      headCell("Section"),
       headCell("Members"),
       headCell(`Total length (${lengthUnit})`),
       headCell("Total mass (kg)"),
     );
-    const sectionBody = el("tbody");
+    const familyBody = el("tbody");
 
-    for (const section of summary.sections) {
-      for (const row of section.rows) {
-        sectionBody.append(
+    for (const row of summary.families) {
+      const swatch = el("span", {
+        class: "family-swatch",
+        title: `Family colour ${row.color}.`,
+        attrs: { "data-family-swatch": row.familyId },
+      });
+      swatch.style.backgroundColor = row.color;
+      familyBody.append(
+        el(
+          "tr",
+          { attrs: { "data-family-id": row.familyId, "data-family-color": row.color } },
           el(
-            "tr",
-            {
-              attrs: {
-                "data-section-id": row.sectionTypeId,
-                "data-material-id": row.materialId,
-              },
-            },
-            el("td", { text: row.sectionName }),
-            el("td", { text: row.materialName }),
-            el("td", { text: String(row.memberCount) }),
-            el("td", {
-              text: formatLength(row.totalLength, lengthUnit),
-              attrs: { "data-prop": "takeoff-length" },
-            }),
-            el("td", {
-              text: formatMassValue(row.totalMass),
-              attrs: { "data-prop": "takeoff-mass" },
-            }),
+            "td",
+            {},
+            el(
+              "span",
+              { class: "family-cell" },
+              swatch,
+              el("span", {
+                text: row.familyLabel,
+                attrs: { "data-prop": "takeoff-family-label" },
+              }),
+            ),
           ),
-        );
-      }
-      if (section.rows.length > 1) {
-        sectionBody.append(
-          el(
-            "tr",
-            {
-              class: "takeoff-table__subtotal",
-              attrs: { "data-section-total": section.sectionTypeId },
-            },
-            el("td", { text: `${section.sectionName} — total`, attrs: { colspan: "2" } }),
-            el("td", { text: String(section.memberCount) }),
-            el("td", {
-              text: formatLength(section.totalLength, lengthUnit),
-              attrs: { "data-prop": "takeoff-section-length" },
-            }),
-            el("td", {
-              text: formatMassValue(section.totalMass),
-              attrs: { "data-prop": "takeoff-section-mass" },
-            }),
-          ),
-        );
-      }
+          el("td", { text: row.materialName }),
+          el("td", { text: row.sectionName }),
+          el("td", { text: String(row.memberCount) }),
+          el("td", {
+            text: formatLength(row.totalLength, lengthUnit),
+            attrs: { "data-prop": "takeoff-length" },
+          }),
+          el("td", {
+            text: formatMassValue(row.totalMass),
+            attrs: { "data-prop": "takeoff-mass" },
+          }),
+        ),
+      );
     }
 
-    const sectionFoot = el(
+    const familyFoot = el(
       "tfoot",
       {},
       el(
         "tr",
         { class: "takeoff-table__total", attrs: { "data-prop": "takeoff-total-row" } },
-        el("td", { text: "Project total", attrs: { colspan: "2" } }),
+        el("td", { text: "Project total", attrs: { colspan: "3" } }),
         el("td", { text: String(summary.memberCount) }),
         el("td", {
           text: formatLength(summary.totalLength, lengthUnit),
@@ -112,16 +104,16 @@ export function openQuantitiesDialog(host: ModalHost, project: Project): void {
     );
 
     content.append(
-      el("h3", { text: "By section and material" }),
+      el("h3", { text: "By family" }),
       el(
         "div",
         { class: "takeoff-table-wrap" },
         el(
           "table",
-          { class: "takeoff-table" },
-          el("thead", {}, sectionHead),
-          sectionBody,
-          sectionFoot,
+          { class: "takeoff-table takeoff-table--families" },
+          el("thead", {}, familyHead),
+          familyBody,
+          familyFoot,
         ),
       ),
     );
@@ -179,8 +171,8 @@ export function openQuantitiesDialog(host: ModalHost, project: Project): void {
   );
 
   const handle = host.open({
-    title: "📊 Materials & Sections Summary",
+    title: "📊 Families & Materials Summary",
     content,
-    width: "760px",
+    width: "820px",
   });
 }
