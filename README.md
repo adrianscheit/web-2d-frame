@@ -32,6 +32,9 @@ bun run typecheck                 # tsc --noEmit
 bun run test                      # unit tests (bun test)
 bun run test:e2e                  # Playwright E2E tests against the dev server
 bun run test:all                  # typecheck + unit + E2E
+
+bun run check-examples            # check built-in examples (validator, solver, checks)
+bun run check-examples file.json  # check one or more saved project JSON files
 ```
 
 ## Tech Stack
@@ -50,7 +53,7 @@ src/core/    # pure TypeScript domain model, schema, libraries, validator, check
 src/solver/  # direct stiffness solver classes + WebWorker entry
 src/renderer/# raw WebGL2 rendering (camera, grid, scene, overlay)
 src/ui/      # ribbon, editor interactions, properties panel, dialogs, IO
-scripts/     # Bun dev server, static build, serve
+scripts/     # Bun dev server, static build, serve, project/example checker
 e2e/         # Playwright E2E specs
 docs/        # feature and theory reference
 ```

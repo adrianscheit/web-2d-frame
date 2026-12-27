@@ -10,6 +10,7 @@
     "build": "bun run scripts/build.ts",
     "serve": "bun run build && bun run scripts/serve.ts",
     "start": "bun run serve",
+    "check-examples": "bun scripts/check-examples.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "test:e2e": "playwright test",

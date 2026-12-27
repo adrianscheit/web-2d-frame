@@ -72,7 +72,7 @@ src/ui/                  # ribbon UI, modals, editor interactions, import/export
   styles.css             # UI styling
   tests/                 # UI unit tests
 src/test/fixtures.ts     # shared test fixtures
-scripts/                 # Bun dev server, static build, serve
+scripts/                 # Bun dev server, static build, serve, project/example checker
 e2e/                     # Playwright E2E specs (*.e2e.ts)
 docs/FEATURES.md         # user-facing feature reference
 ```

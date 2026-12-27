@@ -105,114 +105,131 @@ function portalFrame(): Project {
 }
 
 /**
- * Steel truss bridge: a flat 40 m road deck with a curved truss above and below.
+ * Deck bridge (bottom chord only): a flat 40 m road deck on nine supports.
  *
- * The top and bottom chords are quasi-curved parabolas that run from one
- * support to the other (pin at S0, roller at S20), while the road stays
- * straight and flat along y = 0. Verticals and alternating diagonals tie the
- * three lines together.
- *
- * 20 panels give 59 nodes and 134 members. All members use S355 steel; the top
- * and bottom chords use the largest section (HEB300) as two separate named
- * families (different colours), the road uses the medium section (HEB200), the
- * verticals use HEA100 and the diagonals use a hollow RHS100x100x5 section.
- *
- * The road carries an 8 kN/m downward load, and midspan point loads on the top
- * and bottom chords model mounted equipment and hanging installations.
+ * There is no truss and no top chord — only the straight, flat road deck at
+ * y = 0 (the bottom chord), continuous over two end supports and seven
+ * intermediate piers every 5 m (pin at S0, rollers at S5 … S40). 40 panels of
+ * 1 m give 41 nodes and 40 members, all HEB300 S355 steel, carrying an 8 kN/m
+ * downward load along the road.
  */
-function steelTrussBridge(): Project {
-  const p = freshExample("Steel truss bridge");
+function deckBridge(): Project {
+  const p = freshExample("Deck bridge (bottom chord only)");
 
-  const panels = 20;
-  const panelWidth = 2; // m → 40 m span
-  // Top and bottom chords share material and section, but are distinct families
-  // (distinguished by their unique custom names and colours).
+  const panels = 40;
+  const panelWidth = 1; // m → 40 m span
+  const deckFamily = ensureFamily(p, "steel-S355", "HEB300", "Bottom chord");
+  const deckLoad = 8000; // N/m
+
+  // Flat road deck nodes; supports at every 5 m (every 5 panels).
+  for (let i = 0; i <= panels; i++) {
+    const support =
+      i === 0 ? "pin" : i % 5 === 0 ? "roller" : undefined;
+    p.nodes.push({
+      id: `S${i}`,
+      x: i * panelWidth,
+      y: 0,
+      ...(support ? { support } : {}),
+    });
+  }
+
+  for (let i = 0; i < panels; i++) {
+    p.members.push({
+      id: `MD${i}`,
+      nodeI: `S${i}`,
+      nodeJ: `S${i + 1}`,
+      familyId: deckFamily,
+      load: { q: deckLoad, angle: -90, distribution: "uniform" },
+    });
+  }
+
+  return p;
+}
+
+/**
+ * Through truss bridge: a flat 24 m road deck with a curved top chord and a
+ * dense web of small members between the road and the top chord.
+ *
+ * The road stays straight and flat along y = 0 (bottom chord), while the top
+ * chord is a quasi-curved parabola that runs from support to support (pin at
+ * S0, roller at S24). 24 fine panels of 1 m give 48 nodes and 117 members:
+ * 24 road members, 24 top chord members, 23 verticals and X diagonals in
+ * every interior panel — a very dense web of small members above the road.
+ *
+ * All members use S355 steel: the top chord uses HEB300, the road HEB200, the
+ * verticals HEA100 and the diagonals a hollow RHS100x100x5 section. The road
+ * carries an 8 kN/m downward load and the top chord midspan an additional
+ * 20 kN point load for mounted equipment.
+ */
+function throughTrussBridge(): Project {
+  const p = freshExample("Truss bridge (dense web, top chord)");
+
+  const panels = 24;
+  const panelWidth = 1; // m → 24 m span
+  const topHeight = 7; // m at midspan
   const topChordFamily = ensureFamily(p, "steel-S355", "HEB300", "Top chord");
-  const bottomChordFamily = ensureFamily(p, "steel-S355", "HEB300", "Bottom chord");
-  const roadFamily = ensureFamily(p, "steel-S355", "HEB200");
+  const roadFamily = ensureFamily(p, "steel-S355", "HEB200", "Road deck");
   const verticalFamily = ensureFamily(p, "steel-S355", "HEA100");
   const diagonalFamily = ensureFamily(p, "steel-S355", "RHS100x100x5");
 
-  // Moderately reduced loads so the indicative checks (stress and L/250
-  // deflection) pass comfortably: a light deck load plus midspan point loads
-  // for equipment mounted on the top chord and installations hanging below.
   const deckLoad = 8000; // N/m
   const topEquipmentLoad = 20000; // N downward at the top chord midspan
-  const bottomEquipmentLoad = 30000; // N downward at the bottom chord midspan
 
   // Parabolic arch profile: zero at both supports, tallest at midspan.
-  const archY = (station: number, height: number) => {
+  const archY = (station: number) => {
     const t = station / panels;
-    return height * 4 * t * (1 - t);
+    return topHeight * 4 * t * (1 - t);
   };
-  const topHeight = 5;
-  const bottomHeight = 4;
 
-  // The supports are shared by the top chord, the flat road and the bottom chord.
+  // Supports at the two ends of the flat road.
   p.nodes.push({ id: "S0", x: 0, y: 0, support: "pin" });
   p.nodes.push({ id: `S${panels}`, x: panels * panelWidth, y: 0, support: "roller" });
 
-  // Interior nodes of the top chord, flat road and bottom chord.
+  // Interior nodes of the curved top chord and the flat road.
   for (let i = 1; i < panels; i++) {
     const x = i * panelWidth;
-    p.nodes.push({ id: `T${i}`, x, y: archY(i, topHeight) });
+    p.nodes.push({ id: `T${i}`, x, y: archY(i) });
     p.nodes.push({ id: `R${i}`, x, y: 0 });
-    p.nodes.push({ id: `B${i}`, x, y: -archY(i, bottomHeight) });
   }
 
   const addMember = (id: string, nodeI: string, nodeJ: string, familyId: string) => {
     p.members.push({ id, nodeI, nodeJ, familyId });
   };
 
-  // Three continuous lines from S0 to S20: curved top chord, flat road and
-  // curved bottom chord.
+  // Resolve the top chord / road node at a station (supports shared at both ends).
+  const topAt = (station: number) =>
+    station === 0 ? "S0" : station === panels ? `S${panels}` : `T${station}`;
+  const roadAt = (station: number) =>
+    station === 0 ? "S0" : station === panels ? `S${panels}` : `R${station}`;
+
+  // Two continuous lines from S0 to S24: curved top chord and flat road.
   for (let i = 0; i < panels; i++) {
-    const topI = i === 0 ? "S0" : `T${i}`;
-    const topJ = i + 1 === panels ? `S${panels}` : `T${i + 1}`;
-    const roadI = i === 0 ? "S0" : `R${i}`;
-    const roadJ = i + 1 === panels ? `S${panels}` : `R${i + 1}`;
-    const bottomI = i === 0 ? "S0" : `B${i}`;
-    const bottomJ = i + 1 === panels ? `S${panels}` : `B${i + 1}`;
-    addMember(`MT${i}`, topI, topJ, topChordFamily);
-    addMember(`MR${i}`, roadI, roadJ, roadFamily);
-    addMember(`MB${i}`, bottomI, bottomJ, bottomChordFamily);
+    addMember(`MT${i}`, topAt(i), topAt(i + 1), topChordFamily);
+    addMember(`MR${i}`, roadAt(i), roadAt(i + 1), roadFamily);
   }
 
-  // Verticals connect the top chord to the road and the road to the bottom.
+  // Dense web: a vertical at every interior station and X diagonals (both
+  // directions) in every panel between the road and the top chord. The two
+  // flat end diagonals are skipped: they would coincide with the road members
+  // because the top chord starts at the support nodes.
   for (let i = 1; i < panels; i++) {
-    addMember(`VT${i}`, `T${i}`, `R${i}`, verticalFamily);
-    addMember(`VB${i}`, `R${i}`, `B${i}`, verticalFamily);
+    addMember(`V${i}`, `R${i}`, `T${i}`, verticalFamily);
   }
-
-  // Alternating diagonals triangulate the interior panels above and below the
-  // road.
-  for (let i = 1; i < panels - 1; i++) {
-    if (i % 2 === 1) {
-      addMember(`DT${i}`, `T${i}`, `R${i + 1}`, diagonalFamily);
-      addMember(`DB${i}`, `R${i}`, `B${i + 1}`, diagonalFamily);
-    } else {
-      addMember(`DT${i}`, `R${i}`, `T${i + 1}`, diagonalFamily);
-      addMember(`DB${i}`, `B${i}`, `R${i + 1}`, diagonalFamily);
-    }
+  for (let i = 0; i < panels; i++) {
+    if (i + 1 < panels) addMember(`DA${i}`, roadAt(i), topAt(i + 1), diagonalFamily);
+    if (i > 0) addMember(`DB${i}`, topAt(i), roadAt(i + 1), diagonalFamily);
   }
 
   // 8 kN/m downward load on the flat road deck.
   for (const member of p.members) {
     if (!member.id.startsWith("MR")) continue;
-    member.load = {
-      q: deckLoad,
-      angle: -90,
-      distribution: "uniform",
-    };
+    member.load = { q: deckLoad, angle: -90, distribution: "uniform" };
   }
 
-  // Point loads roughly at midspan simulating heavy installations: equipment
-  // mounted on the top chord and hanging loads on the bottom chord.
+  // Point load at midspan simulating equipment mounted on the top chord.
   const mid = panels / 2;
   const topNode = p.nodes.find((node) => node.id === `T${mid}`);
   if (topNode) topNode.load = { fx: 0, fy: -topEquipmentLoad, mz: 0 };
-  const bottomNode = p.nodes.find((node) => node.id === `B${mid}`);
-  if (bottomNode) bottomNode.load = { fx: 0, fy: -bottomEquipmentLoad, mz: 0 };
 
   return p;
 }
@@ -237,10 +254,17 @@ export const EXAMPLES: readonly ExampleProject[] = [
     create: portalFrame,
   },
   {
-    id: "steel-truss-bridge",
-    name: "Steel truss bridge",
+    id: "deck-bridge",
+    name: "Deck bridge (bottom chord only)",
     description:
-      "40 m steel bridge with 2 supports, 59 nodes and 134 members: flat loaded road deck between quasi-curved HEB300 top/bottom chords, plus midspan point loads.",
-    create: steelTrussBridge,
+      "40 m flat steel road deck on 9 supports (pin + 8 rollers), 41 nodes and 40 HEB300 members — bottom chord only, no truss, 8 kN/m deck load.",
+    create: deckBridge,
+  },
+  {
+    id: "through-truss-bridge",
+    name: "Truss bridge (dense web, top chord)",
+    description:
+      "24 m through truss with 48 nodes and 117 members: flat loaded road deck, curved HEB300 top chord and a dense 1 m web of verticals and X diagonals between them, plus a midspan point load.",
+    create: throughTrussBridge,
   },
 ];
