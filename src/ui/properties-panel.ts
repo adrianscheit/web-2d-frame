@@ -17,6 +17,7 @@ import type {
 import { DEFAULT_LOAD_ANGLE_DEG } from "../core/model/types.ts";
 import { familyLabel } from "../core/model/families.ts";
 import type { SolverResult } from "../core/model/results.ts";
+import type { ValidationReport } from "../core/validator/validator.ts";
 import { computeIndicativeChecks } from "../core/checks/indicative.ts";
 import { angleToDirection, directionToAngle } from "../core/model/angles.ts";
 import { mergeMaterials } from "../core/materials/library.ts";
@@ -65,6 +66,8 @@ export interface NodalLoadValues {
 export interface PropertiesContext {
   project: Project;
   results: SolverResult | null;
+  /** Live validation report; issues for the selected node/member are shown in the panel. */
+  validation?: ValidationReport | null;
   selectedNodeId: string | null;
   selectedMemberId: string | null;
   onMemberFamily(memberId: string, familyId: string): void;
@@ -170,6 +173,57 @@ function passBadge(ok: boolean): HTMLElement {
     class: `result-check ${ok ? "result-check--ok" : "result-check--bad"}`,
     text: ok ? "✓ OK" : "✕ FAIL",
   });
+}
+
+/**
+ * Validation section for the selected node or member. Issues are attached to
+ * the model item via `nodeId` / `memberId`; messages never expose technical ids.
+ */
+function renderValidationSection(
+  container: HTMLElement,
+  ctx: PropertiesContext,
+  kind: "node" | "member",
+  id: string,
+): void {
+  const issues = (ctx.validation?.issues ?? []).filter((issue) =>
+    kind === "node" ? issue.nodeId === id : issue.memberId === id,
+  );
+  const section = el("div", {
+    class: "validation-section",
+    attrs: { "data-validation-section": kind },
+  });
+  section.append(el("h3", { class: "props-section-title", text: "Validation" }));
+  if (issues.length === 0) {
+    section.append(
+      el("p", {
+        class: "props-note validation-issue--ok",
+        attrs: { "data-validation-ok": "true" },
+        text: kind === "node" ? "✓ No issues at this node." : "✓ No issues for this member.",
+      }),
+    );
+  } else {
+    for (const issue of issues) {
+      section.append(
+        el(
+          "div",
+          {
+            class: `validation-issue validation-issue--${issue.severity}`,
+            attrs: {
+              "data-validation-code": issue.code,
+              "data-validation-severity": issue.severity,
+            },
+          },
+          el("span", {
+            class: "validation-issue__icon",
+            text: issue.severity === "error" ? "✕" : "⚠",
+            attrs: { "aria-hidden": "true" },
+          }),
+          el("span", { class: "validation-issue__message", text: issue.message }),
+        ),
+      );
+    }
+  }
+  container.append(section);
 }
 
 function renderMemberResultsSection(
@@ -487,6 +541,7 @@ function renderMemberProperties(container: HTMLElement, ctx: PropertiesContext, 
   angleInput.addEventListener("change", applyLoad);
 
   container.append(header("Properties", "Selected: Member", true));
+  renderValidationSection(container, ctx, "member", member.id);
   if (ctx.results) renderMemberResultsSection(container, ctx, member, ctx.results);
   container.append(
     field("Family", famSelect),
@@ -836,6 +891,7 @@ function renderNodeProperties(container: HTMLElement, ctx: PropertiesContext, no
   mzInput.addEventListener("change", applyLoad);
 
   container.append(header("Properties", "Selected: Node", true));
+  renderValidationSection(container, ctx, "node", node.id);
   if (ctx.results) renderNodeResultsSection(container, ctx, node, ctx.results);
   container.append(
     field(`X (${lengthUnitLabel(unit)})`, xInput),

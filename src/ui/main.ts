@@ -176,7 +176,10 @@ function updateStatusBar(): void {
   ];
   if (statusMessage) parts.push(statusMessage);
   statusMain.textContent = parts.join("  |  ");
-  statusMain.title = validation.issues.map((i) => `${i.severity}: ${i.message}`).join("\n");
+  // Tooltip lists the user-facing messages (never technical node/member ids);
+  // per-item issues are shown in the Properties Panel for the selected node/member.
+  const messages = [...new Set(validation.issues.map((i) => `${i.severity}: ${i.message}`))];
+  statusMain.title = messages.join("\n");
 }
 
 /** Refresh the right-aligned live technical readout (hardware acceleration, FPS, frame time, canvas). */
@@ -393,6 +396,9 @@ const propertiesContext: PropertiesContext = {
   },
   get results() {
     return project.results ?? null;
+  },
+  get validation() {
+    return validateProject(project);
   },
   get selectedNodeId() {
     return editor.selectedNodeId;

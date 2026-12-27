@@ -15,8 +15,11 @@ export type IssueSeverity = "error" | "warning";
 export interface ValidationIssue {
   severity: IssueSeverity;
   code: string;
+  /** User-facing message: never contains technical node/member/family ids. */
   message: string;
+  /** Node the issue is attached to (canvas highlight + Properties Panel). */
   nodeId?: string;
+  /** Member the issue is attached to (canvas highlight + Properties Panel). */
   memberId?: string;
 }
 
@@ -43,30 +46,30 @@ export function validateProject(project: Project): ValidationReport {
       add({
         severity: "error",
         code: "duplicate-family",
-        message: `Duplicate family id ${family.id}`,
+        message: "Duplicate family in project data",
       });
     }
     seenFamilies.add(family.id);
-    const conflict = findFamilyConflict(project.families, family, family.id);
-    if (conflict) {
+    if (findFamilyConflict(project.families, family, family.id)) {
       add({
         severity: "error",
         code: "family-identity-conflict",
-        message: `Family ${family.id} conflicts with family ${conflict.id}: family names and unnamed material/section pairs must be unique`,
+        message:
+          "Two families share the same material and section without distinct names — family names and unnamed material/section pairs must be unique",
       });
     }
     if (!materialIds.has(family.materialId)) {
       add({
         severity: "error",
         code: "family-missing-material",
-        message: `Family ${family.id} references unknown material ${family.materialId}`,
+        message: "A family references an unknown material",
       });
     }
     if (!sectionIds.has(family.sectionTypeId)) {
       add({
         severity: "error",
         code: "family-missing-section",
-        message: `Family ${family.id} references unknown section ${family.sectionTypeId}`,
+        message: "A family references an unknown section",
       });
     }
   }
@@ -75,7 +78,7 @@ export function validateProject(project: Project): ValidationReport {
   const seenNodes = new Set<string>();
   for (const node of project.nodes) {
     if (seenNodes.has(node.id)) {
-      add({ severity: "error", code: "duplicate-node", message: `Duplicate node id ${node.id}`, nodeId: node.id });
+      add({ severity: "error", code: "duplicate-node", message: "Duplicate node in project data", nodeId: node.id });
     }
     seenNodes.add(node.id);
   }
@@ -85,7 +88,7 @@ export function validateProject(project: Project): ValidationReport {
       add({
         severity: "error",
         code: "duplicate-member",
-        message: `Duplicate member id ${member.id}`,
+        message: "Duplicate member in project data",
         memberId: member.id,
       });
     }
@@ -101,7 +104,7 @@ export function validateProject(project: Project): ValidationReport {
       add({
         severity: "error",
         code: "member-missing-node",
-        message: `Member ${member.id} references a missing node`,
+        message: "A member references a missing node",
         memberId: member.id,
       });
       continue;
@@ -110,7 +113,7 @@ export function validateProject(project: Project): ValidationReport {
       add({
         severity: "error",
         code: "zero-length-member",
-        message: `Member ${member.id} has zero length`,
+        message: "A member has zero length",
         memberId: member.id,
       });
     }
@@ -118,7 +121,7 @@ export function validateProject(project: Project): ValidationReport {
       add({
         severity: "error",
         code: "member-missing-family",
-        message: `Member ${member.id} references unknown family ${member.familyId}`,
+        message: "A member references an unknown family",
         memberId: member.id,
       });
     }
@@ -139,7 +142,7 @@ export function validateProject(project: Project): ValidationReport {
       add({
         severity: "warning",
         code: "rigid-group-ignored",
-        message: `Rigid groups at fixed-support node ${node.id} have no effect (rotations are fully constrained)`,
+        message: "Rigid groups at a fixed-support node have no effect (rotations are fully constrained)",
         nodeId: node.id,
       });
     }
@@ -150,7 +153,7 @@ export function validateProject(project: Project): ValidationReport {
           add({
             severity: "warning",
             code: "rigid-group-non-incident",
-            message: `Rigid group at ${node.id} lists non-incident member ${memberId}`,
+            message: "A rigid group lists a member that is not connected to this node",
             nodeId: node.id,
             memberId,
           });
@@ -166,7 +169,7 @@ export function validateProject(project: Project): ValidationReport {
       add({
         severity: "warning",
         code: "dangling-end",
-        message: `Node ${node.id} is a free (dangling) member end`,
+        message: "Free (dangling) member end — add a support or connect it to another member",
         nodeId: node.id,
       });
     }

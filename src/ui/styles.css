@@ -388,6 +388,45 @@ body,
   line-height: 1.35;
 }
 
+.validation-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.validation-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  padding: 0.35rem 0.4rem;
+  background: #f8fafc;
+}
+
+.validation-issue__icon {
+  flex: none;
+  font-weight: 700;
+}
+
+.validation-issue--error {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.validation-issue--warning {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.validation-issue--ok {
+  color: #047857;
+}
+
 .props-row {
   display: flex;
   justify-content: space-between;

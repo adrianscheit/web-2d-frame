@@ -131,4 +131,24 @@ describe("validateProject", () => {
     const report = validateProject(p);
     expect(report.errors.some((e) => e.code === "duplicate-node")).toBe(true);
   });
+
+  test("messages never expose technical node or member ids", () => {
+    const p = makeProject();
+    addNode(p, "node-secret-1", 0, 0);
+    addNode(p, "node-secret-2", 4, 0);
+    addNode(p, "node-secret-3", 8, 0);
+    addMember(p, "member-secret-1", "node-secret-1", "node-secret-2");
+    addMember(p, "member-secret-2", "node-secret-2", "node-secret-3");
+    addSupport(p, "node-secret-1", "fixed");
+    p.nodes.find((n) => n.id === "node-secret-2")!.rigidGroups = [
+      ["member-secret-1", "ghost-secret"],
+    ];
+    const report = validateProject(p);
+    expect(report.issues.length).toBeGreaterThan(0);
+    for (const issue of report.issues) {
+      expect(issue.message).not.toContain("secret");
+      expect(issue.message).not.toContain(issue.nodeId ?? "\u0000");
+      expect(issue.message).not.toContain(issue.memberId ?? "\u0000");
+    }
+  });
 });
