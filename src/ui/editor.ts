@@ -265,9 +265,21 @@ export class Editor {
     const changed = nodeId !== this.hoveredNodeId || memberId !== this.hoveredMemberId;
     this.hoveredNodeId = nodeId;
     this.hoveredMemberId = memberId;
-    this.canvas.style.cursor =
-      this.tool === "pan" ? "grab" : nodeId || memberId ? "pointer" : "default";
+    this.updateCursor();
     if (changed) this.requestRender();
+  }
+
+  /**
+   * Cursor reflects the live interaction state: grabbing while a pan gesture is
+   * in progress, grab when panning is armed (Pan tool / Space held), pointer
+   * over a selectable target, otherwise the default arrow.
+   */
+  private updateCursor(): void {
+    let cursor: string;
+    if (this.panState) cursor = "grabbing";
+    else if (this.tool === "pan" || this.spaceDown) cursor = "grab";
+    else cursor = this.hoveredNodeId || this.hoveredMemberId ? "pointer" : "default";
+    this.canvas.style.cursor = cursor;
   }
 
   /** Resolve a canvas click to the model node/member that owns it. */
@@ -346,6 +358,7 @@ export class Editor {
       clearSelectionIfClick,
     };
     this.capturePointer(event.pointerId);
+    this.updateCursor();
   }
 
   private capturePointer(pointerId: number): void {
@@ -381,6 +394,7 @@ export class Editor {
     this.liveDraw = null;
     this.hoveredNodeId = null;
     this.hoveredMemberId = null;
+    this.updateCursor();
     this.requestRender();
   }
 
@@ -428,6 +442,7 @@ export class Editor {
         clearSelectionIfClick: false,
       };
       this.capturePointer(event.pointerId);
+      this.updateCursor();
       event.preventDefault();
       return;
     }
@@ -736,6 +751,7 @@ export class Editor {
               canSelectResult: false,
               clearSelectionIfClick: false,
             };
+            this.updateCursor();
           }
         }
         return;
@@ -744,6 +760,7 @@ export class Editor {
     if (this.panState) {
       const pan = this.panState;
       this.panState = null;
+      this.updateCursor();
       if (pan.canSelectResult && !pan.moved) {
         this.selectResultAt(this.worldPoint(event));
       } else if (pan.clearSelectionIfClick && !pan.moved) {
@@ -818,6 +835,7 @@ export class Editor {
     this.drawStartSnapped = false;
     this.memberPendingClick = false;
     this.liveDraw = null;
+    this.updateCursor();
     this.requestRender();
   };
 
@@ -863,6 +881,7 @@ export class Editor {
     if (this.isTypingTarget(event.target)) return;
     if (event.code === "Space") {
       this.spaceDown = true;
+      this.updateCursor();
       event.preventDefault();
       return;
     }
@@ -876,7 +895,10 @@ export class Editor {
   };
 
   private onKeyUp = (event: KeyboardEvent) => {
-    if (event.code === "Space") this.spaceDown = false;
+    if (event.code === "Space") {
+      this.spaceDown = false;
+      this.updateCursor();
+    }
   };
 
   setSelection(nodeId: string | null, memberId: string | null): void {
@@ -896,7 +918,7 @@ export class Editor {
     this.moveSourceId = tool === "move-node" ? this.selectedNodeId : null;
     this.hoveredNodeId = null;
     this.hoveredMemberId = null;
-    this.canvas.style.cursor = tool === "pan" ? "grab" : "default";
+    this.updateCursor();
     this.host.onToolChanged(tool);
     this.requestRender();
   }
@@ -914,6 +936,7 @@ export class Editor {
     this.moveSourceId = null;
     if (this.tool !== "select") this.setTool("select");
     this.setSelection(null, null);
+    this.updateCursor();
     this.host.onStatus("Select tool");
   }
 
